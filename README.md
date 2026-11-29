@@ -85,7 +85,11 @@ flowchart TD
 
 ### 2. 5분 블록 `Huber-RLS` 온라인 열·수분 모델 추정
 `1분` 단위 관측치를 `5분` 블록으로 평균 내어 공간의 열·수분 동특성 방정식을 실시간 회귀 추정합니다.
-$$\frac{dy}{dt} = \theta_0 \cdot u - \theta_1 \cdot (y_{\text{in}} - y_{\text{out}}) \; [+ \; \theta_2 \cdot u_{\text{aux\_heat}}]$$
+
+```math
+\frac{dy}{dt} = \theta_0 \cdot u - \theta_1 \cdot (y_{\text{in}} - y_{\text{out}}) \; [+ \; \theta_2 \cdot u_{\text{aux\_heat}}]
+```
+
 - $\theta_0$ (`learned_rate`): 100% 가동 시 분당 온·습도 변화 능력 (`°C/min` 또는 `g/m³·min`)
 - $\theta_1$ (`learned_loss`): 실내외 편차에 따른 외피 손실(단열) 계수 (`1/min`)
 - $\theta_2$: 동일 공간에 제습기(`coupled_dehumidifier`)가 함께 가동될 때 발생하는 압축기 발열 보상항
