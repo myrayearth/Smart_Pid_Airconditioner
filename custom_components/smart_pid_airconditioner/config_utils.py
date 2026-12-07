@@ -27,7 +27,9 @@ from .const import (
     DEFAULT_VENT_DEBOUNCE_SEC,
     DEFAULT_VENT_LOGIC,
     DEFAULT_VENT_MODE,
+    DEFAULT_SENSOR_STALE_TIMEOUT_MIN,
     DOMAIN,
+    FAIL_SAFE_MULTIPLIER,
     THERMOSTAT_TYPE_DEHUMIDIFIER,
     THERMOSTAT_TYPE_HEAT_COOL,
     THERMOSTAT_TYPE_HEATER,
@@ -347,6 +349,32 @@ def is_state_unavailable(hass: HomeAssistant | None, entity_id: str | None) -> b
     if st is None:
         return None
     return st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN)
+
+
+def parse_sensor_stale_timeout_min(
+    value: Any,
+    default: int = DEFAULT_SENSOR_STALE_TIMEOUT_MIN,
+) -> int:
+    """Parse sensor stale timeout (minutes, 0 = disabled) safely."""
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        parsed = float(value)
+    except (ValueError, TypeError):
+        return default
+    if not math.isfinite(parsed):
+        return default
+    return max(0, int(parsed))
+
+
+def resolve_sensor_stale_timeout_sec(
+    stale_min: int,
+    sample_period: int,
+) -> float:
+    """Convert stale timeout minutes to seconds (0.0 when disabled; min 3x sample_period when enabled)."""
+    if stale_min <= 0:
+        return 0.0
+    return max(float(stale_min) * 60.0, float(sample_period) * FAIL_SAFE_MULTIPLIER)
 
 
 def async_subscribe_state_reported(

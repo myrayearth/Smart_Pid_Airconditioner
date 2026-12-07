@@ -161,14 +161,12 @@ from .const import (
     DEFAULT_SEC_APPLY_FAN,
     DEFAULT_SEC_APPLY_HVAC_MODE,
     DEFAULT_SEC_HVAC_MODE,
-    DEFAULT_SENSOR_STALE_TIMEOUT_SEC,
     DEFAULT_SLAVE_MAX_TEMP,
     DEFAULT_SLAVE_MIN_TEMP,
     DEFAULT_SYNC_SLAVE_STATE,
     DEFAULT_TAU_D,
     DEFAULT_TEMP_STEP,
     DEFAULT_THERMOSTAT_TYPE,
-    FAIL_SAFE_MULTIPLIER,
     FAIL_SAFE_OUTPUT,
     HYSTERESIS_BAND,
     MIN_DERIVATIVE_EVENT_DT,
@@ -217,9 +215,11 @@ from .const import (
     CONF_MANUAL_OVERRIDE_MIN,
     CONF_MAX_RUN_MIN,
     CONF_SAFETY_REST_MIN,
+    CONF_SENSOR_STALE_TIMEOUT_MIN,
     DEFAULT_MANUAL_OVERRIDE_MIN,
     DEFAULT_MAX_RUN_MIN,
     DEFAULT_SAFETY_REST_MIN,
+    DEFAULT_SENSOR_STALE_TIMEOUT_MIN,
     DUAL_MIN_DEADBAND_HUMIDITY,
     DUAL_MIN_DEADBAND_TEMP,
     is_humidity_type,
@@ -240,7 +240,9 @@ from .config_utils import (
     is_state_unavailable,
     normalize_temperature_value,
     parse_humidity_state,
+    parse_sensor_stale_timeout_min,
     parse_temperature_state,
+    resolve_sensor_stale_timeout_sec,
     run_async_on_loop,
 )
 from .pid_core import (
@@ -403,10 +405,6 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         self._last_mode_change_time: datetime | None = None
         self._last_mode_dispatch_time: datetime | None = None
         self._expected_slave_mode: HVACMode | None = None
-        self._sensor_stale_timeout_sec: float = max(
-            float(DEFAULT_SENSOR_STALE_TIMEOUT_SEC),
-            float(self._sample_period) * FAIL_SAFE_MULTIPLIER,
-        )
         self._shutting_down: bool = False
         self._shutdown_lock = asyncio.Lock()
         self._shutdown_done: bool = False
@@ -602,6 +600,14 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         )
         self._safety_rest_min: int = int(
             float(self._get_setting(CONF_SAFETY_REST_MIN, DEFAULT_SAFETY_REST_MIN))
+        )
+        self._sensor_stale_timeout_min: int = parse_sensor_stale_timeout_min(
+            self._get_setting(
+                CONF_SENSOR_STALE_TIMEOUT_MIN, DEFAULT_SENSOR_STALE_TIMEOUT_MIN
+            )
+        )
+        self._sensor_stale_timeout_sec: float = resolve_sensor_stale_timeout_sec(
+            self._sensor_stale_timeout_min, self._sample_period
         )
 
     @property
@@ -1269,7 +1275,8 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                 report_at = now
 
             report_age = (now - report_at).total_seconds()
-            if report_age > self._sensor_stale_timeout_sec:
+            stale_timeout_enabled = self._sensor_stale_timeout_sec > 0
+            if stale_timeout_enabled and report_age > self._sensor_stale_timeout_sec:
                 if not self._sensor_fault_active:
                     _LOGGER.warning(
                         "Indoor sensor %s report expired (%.0fs > %.0fs); activating fail-safe",
@@ -1292,7 +1299,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                         fault_active=self._sensor_fault_active,
                         recovery_first_at=self._sensor_recovery_first_at,
                         now=now,
-                        report_at=report_at,
+                        report_at=report_at if stale_timeout_enabled else None,
                     )
                 )
                 self._last_indoor_update = report_at
@@ -1339,7 +1346,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                         out_at = out_ts
                     if out_at is None:
                         out_at = now
-                    if (now - out_at).total_seconds() > self._sensor_stale_timeout_sec:
+                    if self._sensor_stale_timeout_sec > 0 and (now - out_at).total_seconds() > self._sensor_stale_timeout_sec:
                         if is_hum:
                             self._outdoor_humidity = None
                         else:

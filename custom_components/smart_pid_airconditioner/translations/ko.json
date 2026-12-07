@@ -91,6 +91,7 @@
               "manual_override_min": "외부 수동 조작 유예 시간 (분)",
               "max_run_min": "최대 연속 가동 워치독 (분, 0=비활성)",
               "safety_rest_min": "워치독 강제 휴지 시간 (분)",
+              "sensor_stale_timeout_min": "센서 무응답 타임아웃 (분, 0=비활성)",
               "recorder_bootstrap": "설치 직후 Recorder 과거 이력 부트스트랩"
             },
             "data_description": {
@@ -106,6 +107,7 @@
               "manual_override_min": "리모컨이나 HA 대시보드 등에서 사용자가 기기를 직접 조작하면 지정된 분 동안 자동 개입을 보류합니다.",
               "max_run_min": "기기가 연속으로 이 시간 이상 가동되면 과부하·성능 저하 방지를 위해 강제 휴식(워치독)에 들어갑니다 (0이면 비활성).",
               "safety_rest_min": "최대 연속 가동 워치독이 발동했을 때 기기를 쉬게 하는 휴식 시간입니다.",
+              "sensor_stale_timeout_min": "센서가 유효한 숫자를 유지한 채 지정된 분 이상 보고(last_reported)가 갱신되지 않으면 Fail-Safe로 전환합니다. ESPHome·Zigbee 등 동일 값 미보고 센서 오탐을 막기 위해 기본값은 0(비활성)이며, unavailable/unknown 결측 시에는 설정과 무관하게 즉시 Fail-Safe가 작동합니다.",
               "recorder_bootstrap": "최초 설치 시 과거 7일간의 HA Recorder 이력이 있으면 초기 열·수분 모델 추정치를 빠르게 생성합니다."
             }
           }
@@ -473,6 +475,7 @@
               "manual_override_min": "외부 수동 조작 유예 시간 (분)",
               "max_run_min": "최대 연속 가동 워치독 (분, 0=비활성)",
               "safety_rest_min": "워치독 강제 휴지 시간 (분)",
+              "sensor_stale_timeout_min": "센서 무응답 타임아웃 (분, 0=비활성)",
               "recorder_bootstrap": "설치 직후 Recorder 과거 이력 부트스트랩"
             },
             "data_description": {
@@ -488,6 +491,7 @@
               "manual_override_min": "리모컨이나 HA 대시보드 등에서 사용자가 기기를 직접 조작하면 지정된 분 동안 자동 개입을 보류합니다.",
               "max_run_min": "기기가 연속으로 이 시간 이상 가동되면 과부하·성능 저하 방지를 위해 강제 휴식(워치독)에 들어갑니다 (0이면 비활성).",
               "safety_rest_min": "최대 연속 가동 워치독이 발동했을 때 기기를 쉬게 하는 휴식 시간입니다.",
+              "sensor_stale_timeout_min": "센서가 유효한 숫자를 유지한 채 지정된 분 이상 보고(last_reported)가 갱신되지 않으면 Fail-Safe로 전환합니다. ESPHome·Zigbee 등 동일 값 미보고 센서 오탐을 막기 위해 기본값은 0(비활성)이며, unavailable/unknown 결측 시에는 설정과 무관하게 즉시 Fail-Safe가 작동합니다.",
               "recorder_bootstrap": "최초 설치 시 과거 7일간의 HA Recorder 이력이 있으면 초기 열·수분 모델 추정치를 빠르게 생성합니다."
             }
           }

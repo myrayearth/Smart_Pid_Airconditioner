@@ -163,11 +163,9 @@ from .const import (
     DEFAULT_SEC_ACTION,
     DEFAULT_SEC_APPLY_MODE,
     DEFAULT_SEC_MODE,
-    DEFAULT_SENSOR_STALE_TIMEOUT_SEC,
     DEFAULT_SYNC_SLAVE_STATE,
     DEFAULT_TAU_D,
     DEFAULT_THERMOSTAT_TYPE,
-    FAIL_SAFE_MULTIPLIER,
     FAIL_SAFE_OUTPUT,
     HYSTERESIS_BAND,
     MIN_DERIVATIVE_EVENT_DT,
@@ -209,9 +207,11 @@ from .const import (
     CONF_MANUAL_OVERRIDE_MIN,
     CONF_MAX_RUN_MIN,
     CONF_SAFETY_REST_MIN,
+    CONF_SENSOR_STALE_TIMEOUT_MIN,
     DEFAULT_MANUAL_OVERRIDE_MIN,
     DEFAULT_MAX_RUN_MIN,
     DEFAULT_SAFETY_REST_MIN,
+    DEFAULT_SENSOR_STALE_TIMEOUT_MIN,
     DUAL_MIN_DEADBAND_HUMIDITY,
     is_humidity_type,
     is_dual_controller,
@@ -228,6 +228,8 @@ from .config_utils import (
     get_state_report_time,
     is_state_unavailable,
     parse_humidity_state,
+    parse_sensor_stale_timeout_min,
+    resolve_sensor_stale_timeout_sec,
     run_async_on_loop,
 )
 from .pid_core import (
@@ -373,10 +375,6 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
         self._watchdog_rest_until: datetime | None = None
         self._is_dispatching: bool = False
         self._reload_min_off_deadlines: dict[str, datetime] = {}
-        self._sensor_stale_timeout_sec: float = max(
-            float(DEFAULT_SENSOR_STALE_TIMEOUT_SEC),
-            float(self._sample_period) * FAIL_SAFE_MULTIPLIER,
-        )
         self._shutting_down: bool = False
         self._shutdown_lock = asyncio.Lock()
         self._shutdown_done: bool = False
@@ -547,6 +545,14 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
         )
         self._safety_rest_min: int = int(
             float(self._get_setting(CONF_SAFETY_REST_MIN, DEFAULT_SAFETY_REST_MIN))
+        )
+        self._sensor_stale_timeout_min: int = parse_sensor_stale_timeout_min(
+            self._get_setting(
+                CONF_SENSOR_STALE_TIMEOUT_MIN, DEFAULT_SENSOR_STALE_TIMEOUT_MIN
+            )
+        )
+        self._sensor_stale_timeout_sec: float = resolve_sensor_stale_timeout_sec(
+            self._sensor_stale_timeout_min, self._sample_period
         )
 
     def _active_target_device_id(self) -> str:
@@ -974,7 +980,8 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
                 report_at = now
 
             report_age = (now - report_at).total_seconds()
-            if report_age > self._sensor_stale_timeout_sec:
+            stale_timeout_enabled = self._sensor_stale_timeout_sec > 0
+            if stale_timeout_enabled and report_age > self._sensor_stale_timeout_sec:
                 if not self._sensor_fault_active:
                     _LOGGER.warning(
                         "Indoor humidity sensor %s report expired (%.0fs > %.0fs); activating fail-safe",
@@ -994,7 +1001,7 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
                         fault_active=self._sensor_fault_active,
                         recovery_first_at=self._sensor_recovery_first_at,
                         now=now,
-                        report_at=report_at,
+                        report_at=report_at if stale_timeout_enabled else None,
                     )
                 )
                 self._last_indoor_update = report_at
@@ -1028,7 +1035,7 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
                         out_at = out_ts
                     if out_at is None:
                         out_at = now
-                    if (now - out_at).total_seconds() > self._sensor_stale_timeout_sec:
+                    if self._sensor_stale_timeout_sec > 0 and (now - out_at).total_seconds() > self._sensor_stale_timeout_sec:
                         self._outdoor_humidity = None
                     else:
                         self._outdoor_humidity = oval

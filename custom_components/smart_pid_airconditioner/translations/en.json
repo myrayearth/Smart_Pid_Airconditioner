@@ -91,6 +91,7 @@
               "manual_override_min": "Manual Override Grace Period (min)",
               "max_run_min": "Max Continuous Run Watchdog (min, 0=disabled)",
               "safety_rest_min": "Watchdog Forced Rest Duration (min)",
+              "sensor_stale_timeout_min": "Sensor Stale Report Timeout (min, 0=disabled)",
               "recorder_bootstrap": "Bootstrap from Recorder History on First Install"
             },
             "data_description": {
@@ -106,6 +107,7 @@
               "manual_override_min": "Grace period in minutes to pause automatic dispatch after a manual external user change.",
               "max_run_min": "Safety watchdog maximum continuous run duration before forcing a rest break (0 disables).",
               "safety_rest_min": "Forced rest duration when the continuous run watchdog triggers.",
+              "sensor_stale_timeout_min": "Trigger fail-safe if a numeric sensor stops updating its last_reported timestamp for longer than this duration. Defaults to 0 (disabled) to avoid false triggers on ESPHome/Zigbee sensors that suppress unchanged values; unavailable/unknown states always trigger fail-safe immediately.",
               "recorder_bootstrap": "Seed initial thermal/moisture model estimates from recent 7-day Recorder history on first setup."
             }
           }
@@ -473,6 +475,7 @@
               "manual_override_min": "Manual Override Grace Period (min)",
               "max_run_min": "Max Continuous Run Watchdog (min, 0=disabled)",
               "safety_rest_min": "Watchdog Forced Rest Duration (min)",
+              "sensor_stale_timeout_min": "Sensor Stale Report Timeout (min, 0=disabled)",
               "recorder_bootstrap": "Bootstrap from Recorder History on First Install"
             },
             "data_description": {
@@ -488,6 +491,7 @@
               "manual_override_min": "Grace period in minutes to pause automatic dispatch after a manual external user change.",
               "max_run_min": "Safety watchdog maximum continuous run duration before forcing a rest break (0 disables).",
               "safety_rest_min": "Forced rest duration when the continuous run watchdog triggers.",
+              "sensor_stale_timeout_min": "Trigger fail-safe if a numeric sensor stops updating its last_reported timestamp for longer than this duration. Defaults to 0 (disabled) to avoid false triggers on ESPHome/Zigbee sensors that suppress unchanged values; unavailable/unknown states always trigger fail-safe immediately.",
               "recorder_bootstrap": "Seed initial thermal/moisture model estimates from recent 7-day Recorder history on first setup."
             }
           }

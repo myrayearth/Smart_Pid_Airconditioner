@@ -41,6 +41,7 @@ from custom_components.smart_pid_airconditioner.const import (
     CONF_OUTPUT_SAFETY,
     CONF_PWM_DURATION,
     CONF_SAMPLE_PERIOD,
+    CONF_SENSOR_STALE_TIMEOUT_MIN,
     CONF_TARGET_DEVICE,
     CONF_TARGET_DEVICE_COOL,
     CONF_TARGET_DEVICE_DEHUMIDITY,
@@ -803,6 +804,7 @@ async def test_defect_04_stale_sensor_timeout_heartbeat_and_two_distinct_reports
             CONF_INITIAL_TARGET_TEMP: 22.0,
             CONF_OUTPUT_SAFETY: 0,
             CONF_SAMPLE_PERIOD: 60,
+            CONF_SENSOR_STALE_TIMEOUT_MIN: 30,
             CONF_PWM_DURATION: 600,
             CONF_MIN_ON_TIME: 60,
             CONF_MIN_OFF_TIME: 60,
@@ -818,6 +820,7 @@ async def test_defect_04_stale_sensor_timeout_heartbeat_and_two_distinct_reports
             CONF_TARGET_DEVICE: "switch.stale_dehum",
             CONF_OUTPUT_SAFETY: 0,
             CONF_SAMPLE_PERIOD: 60,
+            CONF_SENSOR_STALE_TIMEOUT_MIN: 30,
             CONF_PWM_DURATION: 600,
             CONF_MIN_ON_TIME: 60,
             CONF_MIN_OFF_TIME: 60,
@@ -841,7 +844,7 @@ async def test_defect_04_stale_sensor_timeout_heartbeat_and_two_distinct_reports
             assert ent_h._fail_safe_active is False
 
         # Case 1: Complete silence -> last_reported frozen while value stays "18.0"/"72.0"
-        await virtual_clock.advance(DEFAULT_SENSOR_STALE_TIMEOUT_SEC + 120.0)
+        await virtual_clock.advance(30 * 60 + 120.0)
         assert ent_c._fail_safe_active is True
         assert ent_c._sensor_fault_active is True
         assert ent_h._fail_safe_active is True
@@ -904,6 +907,7 @@ async def test_defect_05_predictive_on_blocked_during_fail_safe_and_recovery(
             CONF_INITIAL_TARGET_TEMP: 22.0,
             CONF_OUTPUT_SAFETY: 0,
             CONF_TUNING_MODE: TUNING_MODE_AUTO,
+            CONF_SENSOR_STALE_TIMEOUT_MIN: 30,
             CONF_PWM_DURATION: 300,
             CONF_MIN_ON_TIME: 60,
             CONF_MIN_OFF_TIME: 60,

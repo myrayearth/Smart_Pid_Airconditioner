@@ -7,6 +7,18 @@
 
 ---
 
+## [0.6.7] - 2026-12-07
+
+### Fixed & Improved
+- **센서 무응답 타임아웃(`sensor_stale_timeout_min`) 옵션화 및 기본 비활성화 (`0`분)**:
+  - `const.py`, `config_utils.py`, `flow_schemas.py`에 `sensor_stale_timeout_min` 설정(스마트 자가학습 및 안전 보호 섹션, 기본값 `0`=비활성, 양수 설정 시 `max(분×60, 3×sample_period)`)을 추가하고 한국어/영어 번역(`strings.json`, `translations/ko.json`, `translations/en.json`) 및 런타임 진단(`runtime.py`)을 연동했습니다.
+  - `climate.py`·`humidifier.py`에서 `sensor_stale_timeout_min == 0`일 때 `last_reported` 경과 기반 Stale 만료 판정을 건너뛰어, ESPHome(`force_update: false`)·Zigbee 등 동일 온도·습도 값을 반복 전송하지 않는 센서가 장시간 유지되어도 `current_temperature: null` 및 `output_safety` 강제 전환(오탐 Fail-Safe)이 발생하지 않도록 수정했습니다.
+  - 타임아웃 비활성(`0`) 상태에서도 `unavailable`·`unknown`·`NaN`·비숫자 결측 시에는 즉시 Fail-Safe가 정상 작동하며, 복구 시 온도 변화가 없는 단일 고정값 상태에서도 30초 연속 유효성 확인만으로 재가동할 수 있도록 `evaluate_sensor_recovery` 경로를 보완했습니다.
+- **회귀 테스트 추가 (`tests/test_sensor_stale_timeout.py`, `tests/test_astra_review_fixes.py`)**:
+  - 기본 비활성(`0`) 장시간 동일값 유지, `unavailable`/`unknown`/`NaN` 결측 및 고정값 복구, 양수 타임아웃 최소 `3×sample_period` 클램프, 옵션/진단/번역 동기화 테스트를 추가했습니다.
+
+---
+
 ## [0.6.6] - 2026-11-28
 
 ### Fixed & Hardened (GPT 6.2 Sol 코드 리뷰 17건 전면 개선 & CI 테스트 통합)

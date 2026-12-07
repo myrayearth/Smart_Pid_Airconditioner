@@ -67,6 +67,7 @@ from .const import (
     CONF_SEC1_MAX,
     CONF_SEC2_MAX,
     CONF_SEC3_MAX,
+    CONF_SENSOR_STALE_TIMEOUT_MIN,
     CONF_SOLAR_GUARD,
     CONF_SYNC_SLAVE_STATE,
     CONF_TARGET_CLIMATE,
@@ -137,6 +138,7 @@ from .const import (
     DEFAULT_SEC_APPLY_HVAC_MODE,
     DEFAULT_SEC_APPLY_MODE,
     DEFAULT_SEC_APPLY_TEMP,
+    DEFAULT_SENSOR_STALE_TIMEOUT_MIN,
     DEFAULT_SOLAR_GUARD,
     DEFAULT_SYNC_SLAVE_STATE,
     DEFAULT_TEMP_STEP,
@@ -585,6 +587,16 @@ def build_adaptive_learning_section(
             ): NumberSelector(
                 NumberSelectorConfig(
                     min=5, max=120, step=5, unit_of_measurement="min", mode=NumberSelectorMode.BOX
+                )
+            ),
+            vol.Optional(
+                CONF_SENSOR_STALE_TIMEOUT_MIN,
+                default=get_val(
+                    CONF_SENSOR_STALE_TIMEOUT_MIN, DEFAULT_SENSOR_STALE_TIMEOUT_MIN
+                ),
+            ): NumberSelector(
+                NumberSelectorConfig(
+                    min=0, max=1440, step=5, unit_of_measurement="min", mode=NumberSelectorMode.BOX
                 )
             ),
             vol.Optional(
