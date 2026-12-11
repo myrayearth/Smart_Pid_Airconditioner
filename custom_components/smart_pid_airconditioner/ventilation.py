@@ -17,7 +17,6 @@ from .const import (
     DEFAULT_VENT_LOGIC,
     DEFAULT_VENT_MODE,
     DEFAULT_VENT_UNAVAILABLE_GRACE_SEC,
-    VENT_LOGIC_ALL,
     VENT_LOGIC_ANY,
     VENT_MODE_COMBINED,
     VENT_MODE_DISABLED,
@@ -91,47 +90,35 @@ class VentilationGuard:
         """Return current ventilation state."""
         return self._state
 
-    def _read_raw_open(self, hass: HomeAssistant) -> tuple[bool | None, bool]:
-        """Read configured sources. Returns (is_open_or_None_if_all_unavailable, all_unavailable)."""
-        sensor_open: bool | None = None
-        switch_open: bool | None = None
+    def _read_raw_open(self, hass: HomeAssistant) -> bool | None:
+        """Return the ventilation decision, or None if inputs are inconclusive."""
+        sources: list[bool | None] = []
 
         if self.mode in (VENT_MODE_SENSORS, VENT_MODE_COMBINED) and self.sensors:
-            valid_states: list[bool] = []
-            for eid in self.sensors:
-                st = hass.states.get(eid)
-                if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-                    continue
-                valid_states.append(st.state.lower() == STATE_ON)
-            if valid_states:
-                if self.logic == VENT_LOGIC_ANY:
-                    sensor_open = any(valid_states)
-                else:
-                    sensor_open = all(valid_states)
+            states = [self._read_open_state(hass, entity_id) for entity_id in self.sensors]
+            decisive_state = self.logic == VENT_LOGIC_ANY
+            if decisive_state in states:
+                sources.append(decisive_state)
+            elif None in states:
+                sources.append(None)
+            else:
+                sources.append(not decisive_state)
 
         if self.mode in (VENT_MODE_SWITCH, VENT_MODE_COMBINED) and self.switch_entity:
-            st = hass.states.get(self.switch_entity)
-            if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
-                switch_open = (st.state.lower() == STATE_ON)
+            sources.append(self._read_open_state(hass, self.switch_entity))
 
-        if self.mode == VENT_MODE_SENSORS:
-            if not self.sensors:
-                return False, False
-            return sensor_open, (sensor_open is None)
+        if True in sources:
+            return True
+        if None in sources:
+            return None
+        return False
 
-        if self.mode == VENT_MODE_SWITCH:
-            if not self.switch_entity:
-                return False, False
-            return switch_open, (switch_open is None)
-
-        if self.mode == VENT_MODE_COMBINED:
-            if not self.sensors and not self.switch_entity:
-                return False, False
-            if sensor_open is None and switch_open is None:
-                return None, True
-            return bool(sensor_open) or bool(switch_open), False
-
-        return False, False
+    @staticmethod
+    def _read_open_state(hass: HomeAssistant, entity_id: str) -> bool | None:
+        state = hass.states.get(entity_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return None
+        return state.state.lower() == STATE_ON
 
     def evaluate(self, hass: HomeAssistant, now: datetime | None = None) -> VentStatus:
         """Evaluate current ventilation state and control/learning flags."""
@@ -152,9 +139,9 @@ class VentilationGuard:
                 degraded=False,
             )
 
-        raw_open, all_unavail = self._read_raw_open(hass)
+        raw_open = self._read_raw_open(hass)
 
-        if all_unavail or raw_open is None:
+        if raw_open is None:
             if self._unavailable_since is None:
                 self._unavailable_since = now
             unavail_elapsed = (now - self._unavailable_since).total_seconds()

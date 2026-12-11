@@ -481,6 +481,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     runtime: SmartPIDRuntime | None = getattr(entry, "runtime_data", None)
     if runtime is not None:
         await runtime.async_unload()
+        entry.runtime_data = None
     domain_data = hass.data.get(DOMAIN, {})
     domain_data.pop(entry.entry_id, None)
     owners: dict[str, str] = domain_data.get("owners", {})

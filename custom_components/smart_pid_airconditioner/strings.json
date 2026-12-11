@@ -58,21 +58,21 @@
         },
         "sections": {
           "ventilation": {
-            "name": "환기 감지 및 학습 보호 (선택)",
-            "description": "창문/문 열림 또는 환기 스위치 작동 시 제어를 보류하고 학습 오염을 차단합니다.",
+            "name": "환기 감지",
+            "description": "환기 중에는 자동 제어와 학습을 잠시 멈춥니다.",
             "data": {
-              "vent_mode": "환기 감지 모드",
-              "vent_sensors": "창문/문 열림 센서 (복수 선택 가능)",
-              "vent_logic": "다중 센서 판정 논리",
-              "vent_switch": "환기 연동 스위치",
-              "vent_debounce_sec": "열림 감지 디바운스 시간",
-              "vent_cooldown_min": "닫힘 후 학습 쿨다운 (분)"
+              "vent_mode": "환기 감지 방식",
+              "vent_sensors": "창문·문 열림 센서",
+              "vent_logic": "창문·문 열림 조건",
+              "vent_switch": "환기 스위치",
+              "vent_debounce_sec": "열림 확인 대기 시간",
+              "vent_cooldown_min": "환기 후 학습 대기 시간"
             },
             "data_description": {
-              "vent_mode": "창문/문 센서 또는 환기 스위치를 통해 환기 상태를 감지하는 방식을 선택합니다.",
-              "vent_logic": "다중 센서 사용 시 모든 센서가 열려야 환기로 볼지(AND), 하나만 열려도 환기로 볼지(OR) 설정합니다.",
-              "vent_debounce_sec": "창문이나 문을 잠깐 여닫을 때 오작동을 방지하기 위한 대기 시간입니다 (권장 45초).",
-              "vent_cooldown_min": "환기 종료 후 실내 온·습도가 벽체·가구와 다시 안정화될 때까지 자가학습만 유예하는 시간입니다 (제어는 즉시 재개)."
+              "vent_mode": "창문·문 센서, 환기 스위치 또는 둘 다 사용할 수 있습니다.",
+              "vent_logic": "센서 응답이 없어 환기 여부를 판단할 수 없으면 마지막 판정을 잠시 유지합니다. 유예가 끝나면 제어를 허용하고 학습은 보류합니다.",
+              "vent_debounce_sec": "열림 조건이 이 시간 동안 유지되면 환기 중으로 전환합니다. 권장값은 45초입니다.",
+              "vent_cooldown_min": "환기가 끝나면 제어를 바로 재개합니다. 학습은 설정한 시간만큼 기다립니다."
             }
           },
           "adaptive_learning": {
@@ -91,7 +91,7 @@
               "manual_override_min": "외부 수동 조작 유예 시간 (분)",
               "max_run_min": "최대 연속 가동 워치독 (분, 0=비활성)",
               "safety_rest_min": "워치독 강제 휴지 시간 (분)",
-              "sensor_stale_timeout_min": "센서 무응답 타임아웃 (분, 0=비활성)",
+              "sensor_stale_timeout_min": "센서 보고 대기 시간",
               "recorder_bootstrap": "설치 직후 Recorder 과거 이력 부트스트랩"
             },
             "data_description": {
@@ -107,7 +107,7 @@
               "manual_override_min": "리모컨이나 HA 대시보드 등에서 사용자가 기기를 직접 조작하면 지정된 분 동안 자동 개입을 보류합니다.",
               "max_run_min": "기기가 연속으로 이 시간 이상 가동되면 과부하·성능 저하 방지를 위해 강제 휴식(워치독)에 들어갑니다 (0이면 비활성).",
               "safety_rest_min": "최대 연속 가동 워치독이 발동했을 때 기기를 쉬게 하는 휴식 시간입니다.",
-              "sensor_stale_timeout_min": "센서가 유효한 숫자를 유지한 채 지정된 분 이상 보고(last_reported)가 갱신되지 않으면 Fail-Safe로 전환합니다. ESPHome·Zigbee 등 동일 값 미보고 센서 오탐을 막기 위해 기본값은 0(비활성)이며, unavailable/unknown 결측 시에는 설정과 무관하게 즉시 Fail-Safe가 작동합니다.",
+              "sensor_stale_timeout_min": "새 보고가 오지 않으면 안전 모드로 전환합니다. 대기 시간은 최소 제어 주기의 3배입니다. 값이 바뀔 때만 보고하는 센서는 기본값 0(끔)을 사용하세요. 실내 센서 값이 없거나 유효하지 않으면 이 설정과 관계없이 안전 모드로 전환합니다.",
               "recorder_bootstrap": "최초 설치 시 과거 7일간의 HA Recorder 이력이 있으면 초기 열·수분 모델 추정치를 빠르게 생성합니다."
             }
           }
@@ -442,21 +442,21 @@
         },
         "sections": {
           "ventilation": {
-            "name": "환기 감지 및 학습 보호 (선택)",
-            "description": "창문/문 열림 또는 환기 스위치 작동 시 제어를 보류하고 학습 오염을 차단합니다.",
+            "name": "환기 감지",
+            "description": "환기 중에는 자동 제어와 학습을 잠시 멈춥니다.",
             "data": {
-              "vent_mode": "환기 감지 모드",
-              "vent_sensors": "창문/문 열림 센서 (복수 선택 가능)",
-              "vent_logic": "다중 센서 판정 논리",
-              "vent_switch": "환기 연동 스위치",
-              "vent_debounce_sec": "열림 감지 디바운스 시간",
-              "vent_cooldown_min": "닫힘 후 학습 쿨다운 (분)"
+              "vent_mode": "환기 감지 방식",
+              "vent_sensors": "창문·문 열림 센서",
+              "vent_logic": "창문·문 열림 조건",
+              "vent_switch": "환기 스위치",
+              "vent_debounce_sec": "열림 확인 대기 시간",
+              "vent_cooldown_min": "환기 후 학습 대기 시간"
             },
             "data_description": {
-              "vent_mode": "창문/문 센서 또는 환기 스위치를 통해 환기 상태를 감지하는 방식을 선택합니다.",
-              "vent_logic": "다중 센서 사용 시 모든 센서가 열려야 환기로 볼지(AND), 하나만 열려도 환기로 볼지(OR) 설정합니다.",
-              "vent_debounce_sec": "창문이나 문을 잠깐 여닫을 때 오작동을 방지하기 위한 대기 시간입니다 (권장 45초).",
-              "vent_cooldown_min": "환기 종료 후 실내 온·습도가 벽체·가구와 다시 안정화될 때까지 자가학습만 유예하는 시간입니다 (제어는 즉시 재개)."
+              "vent_mode": "창문·문 센서, 환기 스위치 또는 둘 다 사용할 수 있습니다.",
+              "vent_logic": "센서 응답이 없어 환기 여부를 판단할 수 없으면 마지막 판정을 잠시 유지합니다. 유예가 끝나면 제어를 허용하고 학습은 보류합니다.",
+              "vent_debounce_sec": "열림 조건이 이 시간 동안 유지되면 환기 중으로 전환합니다. 권장값은 45초입니다.",
+              "vent_cooldown_min": "환기가 끝나면 제어를 바로 재개합니다. 학습은 설정한 시간만큼 기다립니다."
             }
           },
           "adaptive_learning": {
@@ -475,7 +475,7 @@
               "manual_override_min": "외부 수동 조작 유예 시간 (분)",
               "max_run_min": "최대 연속 가동 워치독 (분, 0=비활성)",
               "safety_rest_min": "워치독 강제 휴지 시간 (분)",
-              "sensor_stale_timeout_min": "센서 무응답 타임아웃 (분, 0=비활성)",
+              "sensor_stale_timeout_min": "센서 보고 대기 시간",
               "recorder_bootstrap": "설치 직후 Recorder 과거 이력 부트스트랩"
             },
             "data_description": {
@@ -491,7 +491,7 @@
               "manual_override_min": "리모컨이나 HA 대시보드 등에서 사용자가 기기를 직접 조작하면 지정된 분 동안 자동 개입을 보류합니다.",
               "max_run_min": "기기가 연속으로 이 시간 이상 가동되면 과부하·성능 저하 방지를 위해 강제 휴식(워치독)에 들어갑니다 (0이면 비활성).",
               "safety_rest_min": "최대 연속 가동 워치독이 발동했을 때 기기를 쉬게 하는 휴식 시간입니다.",
-              "sensor_stale_timeout_min": "센서가 유효한 숫자를 유지한 채 지정된 분 이상 보고(last_reported)가 갱신되지 않으면 Fail-Safe로 전환합니다. ESPHome·Zigbee 등 동일 값 미보고 센서 오탐을 막기 위해 기본값은 0(비활성)이며, unavailable/unknown 결측 시에는 설정과 무관하게 즉시 Fail-Safe가 작동합니다.",
+              "sensor_stale_timeout_min": "새 보고가 오지 않으면 안전 모드로 전환합니다. 대기 시간은 최소 제어 주기의 3배입니다. 값이 바뀔 때만 보고하는 센서는 기본값 0(끔)을 사용하세요. 실내 센서 값이 없거나 유효하지 않으면 이 설정과 관계없이 안전 모드로 전환합니다.",
               "recorder_bootstrap": "최초 설치 시 과거 7일간의 HA Recorder 이력이 있으면 초기 열·수분 모델 추정치를 빠르게 생성합니다."
             }
           }
@@ -976,8 +976,8 @@
     },
     "ventilation_logic": {
       "options": {
-        "all": "모두 열림 시 환기 (AND)",
-        "any": "하나라도 열림 시 환기 (OR)"
+        "all": "모두 열리면 환기로 판단",
+        "any": "하나라도 열리면 환기로 판단"
       }
     },
     "sec0_action": {

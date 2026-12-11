@@ -479,3 +479,35 @@ async def test_setup_failure_rolls_back_runtime_tasks_and_ownership(
     assert await async_setup_entry(hass, retry_entry) is True
     assert hass.data[DOMAIN]["owners"]["switch.rollback_dev"] == retry_entry.entry_id
     assert await async_unload_entry(hass, retry_entry) is True
+
+
+@pytest.mark.asyncio
+async def test_store_failure_does_not_keep_device_owned_after_unload(
+    hass, monkeypatch, caplog
+) -> None:
+    device = "switch.store_failure"
+    entry = ConfigEntry(
+        entry_id="store_failure",
+        title="Store failure",
+        data={
+            CONF_CONTROL_MODE: CONTROL_MODE_SWITCH_PWM,
+            CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_HEATER,
+            CONF_INDOOR_SENSOR: "sensor.temp",
+            CONF_TARGET_DEVICE: device,
+        },
+        version=2,
+    )
+    assert await async_setup_entry(hass, entry)
+    runtime = entry.runtime_data
+    runtime._dirty = True
+
+    async def fail_save(_snapshot):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runtime.store, "async_save", fail_save)
+
+    assert await async_unload_entry(hass, entry)
+    assert entry.runtime_data is None
+    assert entry.entry_id not in hass.data[DOMAIN]
+    assert device not in hass.data[DOMAIN]["owners"]
+    assert "Could not save learning state" in caplog.text

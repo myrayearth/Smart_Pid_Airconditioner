@@ -261,3 +261,44 @@ async def test_diagnostic_sensors_enum_and_translations(hass) -> None:
             assert st.value in ent_sens["learning_confidence"]["state_attributes"]["stage"]["state"]
 
     await async_unload_entry(hass, entry)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tick_during_gap", [False, True])
+async def test_rls_restarts_with_five_valid_observations_after_sensor_gap(
+    hass, monkeypatch, tick_during_gap
+) -> None:
+    from custom_components.smart_pid_airconditioner.ventilation import VentState, VentStatus
+
+    entry = ConfigEntry(entry_id="rls_gap", title="RLS gap", data={})
+    runtime = SmartPIDRuntime(hass, entry)
+    updates = []
+    monkeypatch.setattr(runtime.snapshot.temp_rls, "update", lambda *args: updates.append(args))
+    start = dt_util.utcnow()
+
+    def observe(value):
+        runtime.update_observation(
+            indoor_val=value,
+            outdoor_val=10.0,
+            target_val=23.0,
+            u_effort=0.0,
+            is_active=False,
+            is_heating=True,
+            vent_status=VentStatus(VentState.NORMAL, False, False, 0, False),
+        )
+
+    observe(23.0)
+    for minute in range(4):
+        await runtime.async_step_learning(start + timedelta(minutes=minute))
+
+    observe(None)
+    if tick_during_gap:
+        await runtime.async_step_learning(start + timedelta(minutes=4))
+    observe(22.0)
+
+    for minute in range(5, 9):
+        await runtime.async_step_learning(start + timedelta(minutes=minute))
+        assert updates == []
+
+    await runtime.async_step_learning(start + timedelta(minutes=9))
+    assert updates == [([0.0, -12.0, 0.0], 0.0)]

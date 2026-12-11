@@ -392,8 +392,12 @@ class SmartPIDRuntime:
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
         if self._dirty:
-            await self.store.async_save(self.snapshot)
-            self._dirty = False
+            try:
+                await self.store.async_save(self.snapshot)
+            except Exception:
+                _LOGGER.exception("Could not save learning state while unloading %s", self.entry.entry_id)
+            else:
+                self._dirty = False
 
     def update_observation(
         self,
@@ -462,6 +466,8 @@ class SmartPIDRuntime:
         if not device_unavailable or unavailable_expired:
             self._obs_is_active = bool(is_active) if not device_unavailable else False
 
+        if indoor_val is None:
+            self._reset_rls_block()
         self._obs_indoor = indoor_val
         self._obs_outdoor = outdoor_val
         self._obs_target = target_val
@@ -584,6 +590,7 @@ class SmartPIDRuntime:
             self.fallback_reason = None
 
         if val_in is None:
+            self._reset_rls_block()
             return
 
         if (
@@ -592,7 +599,7 @@ class SmartPIDRuntime:
             and fb_reason == "aux_temp_unavailable_rh_fallback"
         ):
             self.snapshot.coasting.mark_contaminated("aux_temp_unavailable")
-            self._block_contaminated = True
+            self._reset_rls_block()
             self._notify_subscribers()
             return
 
@@ -706,16 +713,19 @@ class SmartPIDRuntime:
                 self._dirty = True
                 self.store.async_delay_save(self.snapshot.to_dict, delay=600)
 
-            # Reset 5-min block
-            self._block_minutes = 0
-            self._block_start_val = None
-            self._block_end_val = None
-            self._block_u_sum = 0.0
-            self._block_out_diff_sum = 0.0
-            self._block_aux_heat_sum = 0.0
-            self._block_contaminated = False
+            self._reset_rls_block()
 
         self._notify_subscribers()
+
+    def _reset_rls_block(self) -> None:
+        """Discard the current block and its accumulated observations."""
+        self._block_minutes = 0
+        self._block_start_val = None
+        self._block_end_val = None
+        self._block_u_sum = 0.0
+        self._block_out_diff_sum = 0.0
+        self._block_aux_heat_sum = 0.0
+        self._block_contaminated = False
 
     def get_confidence(self) -> tuple[ConfidenceStage, float]:
         rls = self._active_rls()
@@ -1081,13 +1091,7 @@ class SmartPIDRuntime:
         self.recommended = self._recompute_recommended()
         self._applied_auto_params = None
         self.fallback_reason = None
-        self._block_minutes = 0
-        self._block_start_val = None
-        self._block_end_val = None
-        self._block_u_sum = 0.0
-        self._block_out_diff_sum = 0.0
-        self._block_aux_heat_sum = 0.0
-        self._block_contaminated = False
+        self._reset_rls_block()
         self._outage_buffered_ticks.clear()
         self._outage_pre_active = None
         self._device_unavailable_since = None
@@ -1209,13 +1213,7 @@ class SmartPIDRuntime:
         self.recommended = self._recompute_recommended()
         self._applied_auto_params = snapshot.safety.applied_params
         self.fallback_reason = None
-        self._block_minutes = 0
-        self._block_start_val = None
-        self._block_end_val = None
-        self._block_u_sum = 0.0
-        self._block_out_diff_sum = 0.0
-        self._block_aux_heat_sum = 0.0
-        self._block_contaminated = False
+        self._reset_rls_block()
         self._outage_buffered_ticks.clear()
         self._outage_pre_active = None
         self._device_unavailable_since = None

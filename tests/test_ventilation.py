@@ -273,3 +273,41 @@ async def test_section_0_transitions_dwell_and_integral_freeze(hass) -> None:
     assert entity._active_section in (1, 2, 3, 4)
     await entity.async_will_remove_from_hass()
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(
+    ("mode", "logic", "window_state", "switch_state", "expected_open"),
+    [
+        (VENT_MODE_SENSORS, VENT_LOGIC_ALL, "on", None, None),
+        (VENT_MODE_SENSORS, VENT_LOGIC_ALL, "off", None, False),
+        (VENT_MODE_SENSORS, VENT_LOGIC_ANY, "on", None, True),
+        (VENT_MODE_SENSORS, VENT_LOGIC_ANY, "off", None, None),
+        (VENT_MODE_COMBINED, VENT_LOGIC_ALL, "on", "off", None),
+        (VENT_MODE_COMBINED, VENT_LOGIC_ALL, "on", "on", True),
+        (VENT_MODE_COMBINED, VENT_LOGIC_ALL, "off", "unavailable", None),
+        (VENT_MODE_COMBINED, VENT_LOGIC_ALL, "off", None, False),
+    ],
+)
+def test_partial_sensor_outage_uses_only_decisive_states(
+    hass, mode, logic, window_state, switch_state, expected_open
+) -> None:
+    now = dt_util.utcnow()
+    hass.states.async_set("binary_sensor.win1", window_state)
+    hass.states.async_set("binary_sensor.win2", "unavailable")
+    if switch_state is not None:
+        hass.states.async_set("input_boolean.vent", switch_state)
+    guard = VentilationGuard(
+        mode=mode,
+        logic=logic,
+        sensors=["binary_sensor.win1", "binary_sensor.win2"],
+        switch_entity="input_boolean.vent" if switch_state is not None else None,
+        debounce_sec=0,
+        unavailable_grace_sec=10,
+    )
+
+    initial = guard.evaluate(hass, now)
+    assert initial.should_pause_control is (expected_open is True)
+    status = guard.evaluate(hass, now + timedelta(seconds=11))
+    assert status.degraded is (expected_open is None)
+    assert status.should_block_learning is (expected_open is not False)
+    assert status.should_pause_control is (expected_open is True)

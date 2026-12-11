@@ -58,21 +58,21 @@
         },
         "sections": {
           "ventilation": {
-            "name": "Ventilation Guard & Learning Protection (Optional)",
-            "description": "Pause control and block learning contamination during ventilation.",
+            "name": "Ventilation",
+            "description": "Pause automatic control and learning while ventilating.",
             "data": {
               "vent_mode": "Ventilation Detection Mode",
               "vent_sensors": "Window/Door Binary Sensors",
-              "vent_logic": "Multi-Sensor Logic",
+              "vent_logic": "Window and Door Opening Condition",
               "vent_switch": "Ventilation Switch",
               "vent_debounce_sec": "Open Debounce Duration",
-              "vent_cooldown_min": "Post-Close Learning Cooldown (min)"
+              "vent_cooldown_min": "Learning Pause After Ventilation"
             },
             "data_description": {
               "vent_mode": "Choose how ventilation is detected via window/door sensors or a ventilation switch.",
-              "vent_logic": "When using multiple sensors, choose whether all (AND) or any (OR) sensor triggers ventilation.",
+              "vent_logic": "Choose whether all windows and doors must be open or one is enough. If an unavailable sensor prevents a decision, the last known state is held briefly, then only learning is paused.",
               "vent_debounce_sec": "Wait duration before confirming open state to avoid brief door/window false triggers (recommended 45s).",
-              "vent_cooldown_min": "Duration after closing to block learning contamination while indoor walls/air stabilize (control resumes immediately)."
+              "vent_cooldown_min": "Control resumes when ventilation ends. Learning waits for this interval."
             }
           },
           "adaptive_learning": {
@@ -91,7 +91,7 @@
               "manual_override_min": "Manual Override Grace Period (min)",
               "max_run_min": "Max Continuous Run Watchdog (min, 0=disabled)",
               "safety_rest_min": "Watchdog Forced Rest Duration (min)",
-              "sensor_stale_timeout_min": "Sensor Stale Report Timeout (min, 0=disabled)",
+              "sensor_stale_timeout_min": "Sensor Report Timeout",
               "recorder_bootstrap": "Bootstrap from Recorder History on First Install"
             },
             "data_description": {
@@ -107,7 +107,7 @@
               "manual_override_min": "Grace period in minutes to pause automatic dispatch after a manual external user change.",
               "max_run_min": "Safety watchdog maximum continuous run duration before forcing a rest break (0 disables).",
               "safety_rest_min": "Forced rest duration when the continuous run watchdog triggers.",
-              "sensor_stale_timeout_min": "Trigger fail-safe if a numeric sensor stops updating its last_reported timestamp for longer than this duration. Defaults to 0 (disabled) to avoid false triggers on ESPHome/Zigbee sensors that suppress unchanged values; unavailable/unknown states always trigger fail-safe immediately.",
+              "sensor_stale_timeout_min": "Enter fail-safe when sensor reports stop arriving. With a nonzero setting, the timeout is at least three control cycles. Set to 0 for sensors that report only when their value changes. Missing or invalid indoor readings always trigger fail-safe.",
               "recorder_bootstrap": "Seed initial thermal/moisture model estimates from recent 7-day Recorder history on first setup."
             }
           }
@@ -442,21 +442,21 @@
         },
         "sections": {
           "ventilation": {
-            "name": "Ventilation Guard & Learning Protection (Optional)",
-            "description": "Pause control and block learning contamination during ventilation.",
+            "name": "Ventilation",
+            "description": "Pause automatic control and learning while ventilating.",
             "data": {
               "vent_mode": "Ventilation Detection Mode",
               "vent_sensors": "Window/Door Binary Sensors",
-              "vent_logic": "Multi-Sensor Logic",
+              "vent_logic": "Window and Door Opening Condition",
               "vent_switch": "Ventilation Switch",
               "vent_debounce_sec": "Open Debounce Duration",
-              "vent_cooldown_min": "Post-Close Learning Cooldown (min)"
+              "vent_cooldown_min": "Learning Pause After Ventilation"
             },
             "data_description": {
               "vent_mode": "Choose how ventilation is detected via window/door sensors or a ventilation switch.",
-              "vent_logic": "When using multiple sensors, choose whether all (AND) or any (OR) sensor triggers ventilation.",
+              "vent_logic": "Choose whether all windows and doors must be open or one is enough. If an unavailable sensor prevents a decision, the last known state is held briefly, then only learning is paused.",
               "vent_debounce_sec": "Wait duration before confirming open state to avoid brief door/window false triggers (recommended 45s).",
-              "vent_cooldown_min": "Duration after closing to block learning contamination while indoor walls/air stabilize (control resumes immediately)."
+              "vent_cooldown_min": "Control resumes when ventilation ends. Learning waits for this interval."
             }
           },
           "adaptive_learning": {
@@ -475,7 +475,7 @@
               "manual_override_min": "Manual Override Grace Period (min)",
               "max_run_min": "Max Continuous Run Watchdog (min, 0=disabled)",
               "safety_rest_min": "Watchdog Forced Rest Duration (min)",
-              "sensor_stale_timeout_min": "Sensor Stale Report Timeout (min, 0=disabled)",
+              "sensor_stale_timeout_min": "Sensor Report Timeout",
               "recorder_bootstrap": "Bootstrap from Recorder History on First Install"
             },
             "data_description": {
@@ -491,7 +491,7 @@
               "manual_override_min": "Grace period in minutes to pause automatic dispatch after a manual external user change.",
               "max_run_min": "Safety watchdog maximum continuous run duration before forcing a rest break (0 disables).",
               "safety_rest_min": "Forced rest duration when the continuous run watchdog triggers.",
-              "sensor_stale_timeout_min": "Trigger fail-safe if a numeric sensor stops updating its last_reported timestamp for longer than this duration. Defaults to 0 (disabled) to avoid false triggers on ESPHome/Zigbee sensors that suppress unchanged values; unavailable/unknown states always trigger fail-safe immediately.",
+              "sensor_stale_timeout_min": "Enter fail-safe when sensor reports stop arriving. With a nonzero setting, the timeout is at least three control cycles. Set to 0 for sensors that report only when their value changes. Missing or invalid indoor readings always trigger fail-safe.",
               "recorder_bootstrap": "Seed initial thermal/moisture model estimates from recent 7-day Recorder history on first setup."
             }
           }
