@@ -380,6 +380,8 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         self._last_run_durations: dict[str, float] = {}
         self._pwm_duty_cycle: float = 0.0
         self._pwm_on_time: float = 0.0
+        self._pwm_cycle_accumulated_on_sec: float = 0.0
+        self._pwm_cycle_segment_started_at: datetime | None = None
         self._sensor_stale_count: int = 0
         self._sensor_fault_active: bool = False
         self._sensor_recovery_first_at: datetime | None = None
@@ -863,6 +865,42 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
             return HVACAction.HEATING
         return HVACAction.COOLING
 
+    def _reset_pwm_cycle_tracking(self, *, active_since: datetime | None = None) -> None:
+        """Reset current PWM cycle actual ON-time accumulator."""
+        self._pwm_cycle_accumulated_on_sec = 0.0
+        self._pwm_cycle_segment_started_at = active_since
+
+    def _mark_pwm_segment_on(self, started_at: datetime) -> None:
+        """Start tracking an active ON segment in the current PWM cycle."""
+        if self._pwm_cycle_segment_started_at is None:
+            self._pwm_cycle_segment_started_at = started_at
+
+    def _mark_pwm_segment_off(self, ended_at: datetime) -> None:
+        """Close the active ON segment and add its duration to the cycle accumulator."""
+        if self._pwm_cycle_segment_started_at is not None:
+            self._pwm_cycle_accumulated_on_sec += max(
+                0.0, (ended_at - self._pwm_cycle_segment_started_at).total_seconds()
+            )
+            self._pwm_cycle_segment_started_at = None
+
+    @property
+    def _pwm_actual_on_time(self) -> float:
+        """Return actual accumulated switch ON seconds in the current PWM cycle."""
+        total = self._pwm_cycle_accumulated_on_sec
+        if self._pwm_state and self._pwm_cycle_segment_started_at is not None:
+            total += max(0.0, (dt_util.utcnow() - self._pwm_cycle_segment_started_at).total_seconds())
+        return round(total, 1)
+
+    @property
+    def _pwm_actual_duty_cycle(self) -> float:
+        """Return actual accumulated switch ON duty (%) in the current PWM cycle."""
+        pwm_duration = (
+            float(self._pwm_duration)
+            if self._pwm_duration > 0
+            else float(DEFAULT_PWM_DURATION_SWITCH)
+        )
+        return round((self._pwm_actual_on_time / pwm_duration) * 100.0, 1)
+
     @property
     def _time_to_next_switch(self) -> int:
         """Return remaining seconds until next ON/OFF switch transition."""
@@ -909,6 +947,8 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                 {
                     "pwm_duty_cycle": self._pwm_duty_cycle,
                     "pwm_on_time": self._pwm_on_time,
+                    "pwm_actual_duty_cycle": self._pwm_actual_duty_cycle,
+                    "pwm_actual_on_time": self._pwm_actual_on_time,
                     "pwm_duration": self._pwm_duration,
                     "min_on_time": self._min_on_time,
                     "min_off_time": self._min_off_time,
@@ -1494,9 +1534,15 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                             self._device_unavailable = True
                         else:
                             self._device_unavailable = False
+                            was_on = self._pwm_state
                             state_low = new_state.state.lower()
                             is_on_state = state_low == STATE_ON
                             self._pwm_state = (cur_lower if cur_lower is not None else state_low) == STATE_ON
+                            now_ev = dt_util.utcnow()
+                            if not was_on and self._pwm_state and self._cycle_start_time is not None:
+                                self._mark_pwm_segment_on(now_ev)
+                            elif was_on and not self._pwm_state:
+                                self._mark_pwm_segment_off(now_ev)
                             if is_on_state and cur_lower == STATE_ON:
                                 last_on = self._last_switch_on_times.get(entity_id)
                                 last_off = self._last_switch_off_times.get(entity_id)
@@ -1747,6 +1793,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         self._last_d_calc_time = None
         self._cancel_pwm_timers()
         self._pwm_state = False
+        self._reset_pwm_cycle_tracking()
         self._last_dispatched_temp = None
         self._last_dispatched_fan_mode = None
         self._last_dispatched_section = None
@@ -2372,6 +2419,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                             self._cycle_end_time = None
                             self._cycle_turn_off_time = None
                             self._pwm_state = False
+                            self._reset_pwm_cycle_tracking()
 
                         self._integral = 0.0
                         self._prev_error = None
@@ -2579,7 +2627,8 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                 # Branch for switch PWM mode (no climate sections / delta / fan)
                 if self._control_mode == CONTROL_MODE_SWITCH_PWM:
                     if manual_override_active:
-                        _report_obs(self._is_physically_running(), self._pid_output / 100.0 if self._is_physically_running() else 0.0)
+                        running = self._is_physically_running()
+                        _report_obs(running, 1.0 if running else 0.0)
                         self.async_write_ha_state()
                         return
                     if (
@@ -2594,7 +2643,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                         )
                     else:
                         await self._async_stop_pwm()
-                    _report_obs(self._pwm_state, self._pid_output / 100.0 if self._pwm_state else 0.0)
+                    _report_obs(self._pwm_state, 1.0 if self._pwm_state else 0.0)
                     self.async_write_ha_state()
                     return
 
@@ -3465,6 +3514,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                 off_at = dt_util.utcnow()
                 if is_active_target:
                     self._pwm_state = False
+                    self._mark_pwm_segment_off(off_at)
                 recorded_dur = self._record_confirmed_off(
                     dev_id,
                     off_at,
@@ -3754,10 +3804,12 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
 
         if not await self._async_clear_unverified_off_before_on():
             self._pwm_state = False
+            self._mark_pwm_segment_off(now)
             return False
 
         if not await self._async_ensure_inactive_off(active_dev):
             self._pwm_state = False
+            self._mark_pwm_segment_off(now)
             return False
 
         if self._shutting_down or active_dev != self._active_target_device_id:
@@ -3826,11 +3878,13 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         if await self._switch_guard.async_turn_on(active_dev, confirm=False):
             on_at = dt_util.utcnow()
             self._pwm_state = True
+            self._mark_pwm_segment_on(on_at)
             self._last_switch_on_time = on_at
             self._last_switch_on_times[active_dev] = on_at
             self.async_write_ha_state()
             return True
         self._pwm_state = False
+        self._mark_pwm_segment_off(dt_util.utcnow())
         return False
 
     async def _async_turn_off_switch(self, force: bool = False) -> None:
@@ -3888,6 +3942,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
             if last_on is not None and (last_off is None or last_on > last_off):
                 self._record_confirmed_off(active_dev, dt_util.utcnow())
             self._pwm_state = False
+            self._mark_pwm_segment_off(dt_util.utcnow())
             self.async_write_ha_state()
             return
 
@@ -3896,6 +3951,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         confirmed_at = dt_util.utcnow()
         if confirmed:
             self._pwm_state = False
+            self._mark_pwm_segment_off(confirmed_at)
             self._record_confirmed_off(active_dev, confirmed_at)
         else:
             run_dur = (
@@ -3909,6 +3965,8 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
             self._unverified_off_devices[active_dev] = run_dur
             cur_st = self.hass.states.get(active_dev)
             self._pwm_state = bool(cur_st is not None and cur_st.state == STATE_ON)
+            if not self._pwm_state:
+                self._mark_pwm_segment_off(confirmed_at)
         self.async_write_ha_state()
 
     async def _async_stop_pwm(self) -> None:
@@ -3931,6 +3989,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         self._cycle_end_time = None
         self._cycle_turn_off_time = None
         self._pwm_state = False
+        self._reset_pwm_cycle_tracking()
 
         if self._control_mode == CONTROL_MODE_SWITCH_PWM:
             dual_devs: list[str] = []
@@ -4033,6 +4092,8 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                 await self._async_turn_off_switch()
             elif self._unverified_off_devices:
                 await self._async_clear_unverified_off_before_on()
+            if not self._pwm_state:
+                self._reset_pwm_cycle_tracking()
 
             # If output > 0 but suppressed by guard_min_on, schedule next cycle evaluation
             if self._pwm_cycle_cancel is not None:
@@ -4064,6 +4125,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
             self._cycle_start_time = now
             self._cycle_end_time = now + timedelta(seconds=pwm_duration)
             self._cycle_turn_off_time = self._cycle_end_time
+            self._reset_pwm_cycle_tracking(active_since=now if self._pwm_state else None)
 
             if not self._pwm_state:
                 await self._async_turn_on_switch(
@@ -4104,6 +4166,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
             self._cycle_start_time = now
             self._cycle_end_time = now + timedelta(seconds=pwm_duration)
             self._cycle_turn_off_time = now + timedelta(seconds=effective_on_time)
+            self._reset_pwm_cycle_tracking(active_since=now if self._pwm_state else None)
 
             turned_on = await self._async_turn_on_switch(
                 expected_cycle_id=cycle_id,
@@ -4236,10 +4299,12 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         if desired_is_on:
             if not await self._async_clear_unverified_off_before_on():
                 self._pwm_state = False
+                self._mark_pwm_segment_off(dt_util.utcnow())
                 self.async_write_ha_state()
                 return
             if not await self._async_ensure_inactive_off(active_dev):
                 self._pwm_state = False
+                self._mark_pwm_segment_off(dt_util.utcnow())
                 self.async_write_ha_state()
                 return
             if (

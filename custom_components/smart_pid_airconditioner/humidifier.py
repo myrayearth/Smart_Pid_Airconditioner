@@ -1671,7 +1671,15 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
                             indoor_val=self._indoor_humidity,
                             outdoor_val=self._outdoor_humidity,
                             target_val=self._target_humidity,
-                            u_effort=(self._pid_output / 100.0) if act else 0.0,
+                            u_effort=(
+                                (
+                                    1.0
+                                    if self._control_mode == CONTROL_MODE_SWITCH_PWM
+                                    else self._pid_output / 100.0
+                                )
+                                if act
+                                else 0.0
+                            ),
                             is_active=act,
                             is_heating=self._is_heating,
                             vent_status=self._vent_status,

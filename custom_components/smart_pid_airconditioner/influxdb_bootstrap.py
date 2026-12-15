@@ -615,9 +615,8 @@ def _replay_chunk_sync(
                 and state.block_start_val is not None
                 and state.block_end_val is not None
             ):
-                dy_per_min = (state.block_end_val - state.block_start_val) / float(
-                    state.block_minutes
-                )
+                elapsed_min = float(max(1, state.block_minutes - 1))
+                dy_per_min = (state.block_end_val - state.block_start_val) / elapsed_min
                 u_avg = state.block_u_sum / float(state.block_minutes)
                 diff_avg = state.block_out_diff_sum / float(state.block_minutes)
                 if state.is_humidity:

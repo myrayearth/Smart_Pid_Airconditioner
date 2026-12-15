@@ -511,3 +511,82 @@ async def test_store_failure_does_not_keep_device_owned_after_unload(
     assert entry.entry_id not in hass.data[DOMAIN]
     assert device not in hass.data[DOMAIN]["owners"]
     assert "Could not save learning state" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_setup_cancelled_error_rolls_back_runtime_tasks_and_ownership(
+    hass, monkeypatch
+) -> None:
+    """CancelledError during async_setup_entry cleans up timers, tasks, runtime, and ownership."""
+    tick_unsub_calls = 0
+    bootstrap_cancelled = False
+
+    def fake_track_interval(_hass, _cb, _td):
+        def _unsub() -> None:
+            nonlocal tick_unsub_calls
+            tick_unsub_calls += 1
+
+        return _unsub
+
+    async def slow_bootstrap(self) -> None:
+        nonlocal bootstrap_cancelled
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            bootstrap_cancelled = True
+            raise
+
+    monkeypatch.setattr(runtime_mod, "async_track_time_interval", fake_track_interval)
+    monkeypatch.setattr(
+        runtime_mod.SmartPIDRuntime, "_async_recorder_bootstrap", slow_bootstrap
+    )
+
+    orig_forward = hass.config_entries.async_forward_entry_setups
+
+    async def cancelled_forward(_entry, _platforms) -> None:
+        await asyncio.sleep(0)
+        raise asyncio.CancelledError("setup cancelled")
+
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", cancelled_forward
+    )
+
+    entry = ConfigEntry(
+        entry_id="setup_cancel_rb_1",
+        title="Setup Cancel Rollback",
+        data={
+            CONF_CONTROL_MODE: CONTROL_MODE_SWITCH_PWM,
+            CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_HEATER,
+            CONF_INDOOR_SENSOR: "sensor.temp_cancel_rb",
+            CONF_TARGET_DEVICE: "switch.cancel_rollback_dev",
+            CONF_RECORDER_BOOTSTRAP: True,
+        },
+        version=2,
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        await async_setup_entry(hass, entry)
+
+    assert tick_unsub_calls == 1
+    assert bootstrap_cancelled is True
+    assert entry.entry_id not in hass.data[DOMAIN]
+    assert entry.runtime_data is None
+    assert "switch.cancel_rollback_dev" not in hass.data[DOMAIN]["owners"]
+
+    monkeypatch.setattr(
+        hass.config_entries, "async_forward_entry_setups", orig_forward
+    )
+    retry_entry = ConfigEntry(
+        entry_id="setup_cancel_rb_2",
+        title="Setup Cancel Retry",
+        data={
+            CONF_CONTROL_MODE: CONTROL_MODE_SWITCH_PWM,
+            CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_HEATER,
+            CONF_INDOOR_SENSOR: "sensor.temp_cancel_rb",
+            CONF_TARGET_DEVICE: "switch.cancel_rollback_dev",
+        },
+        version=2,
+    )
+    assert await async_setup_entry(hass, retry_entry) is True
+    assert hass.data[DOMAIN]["owners"]["switch.cancel_rollback_dev"] == retry_entry.entry_id
+    assert await async_unload_entry(hass, retry_entry) is True

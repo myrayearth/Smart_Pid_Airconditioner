@@ -12,12 +12,20 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  validate:
+    uses: ./.github/workflows/validate.yml
+    with:
+      ref: ${{ github.event.inputs.tag || github.ref_name }}
+
   release:
     name: Create GitHub Release
+    needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,13 +35,23 @@ jobs:
       - name: Create or Update GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
-          TAG_NAME="${{ github.event.inputs.tag || github.ref_name }}"
+          set -euo pipefail
+          if [[ ! "${TAG_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid tag format: ${TAG_NAME}" >&2
+            exit 1
+          fi
+          if ! git rev-parse --verify --quiet "refs/tags/${TAG_NAME}^{commit}" >/dev/null; then
+            echo "Tag does not exist: ${TAG_NAME}" >&2
+            exit 1
+          fi
+
           VERSION="${TAG_NAME#v}"
           TITLE="ver ${VERSION}"
 
-          BODY=$(git log -1 --format="%b" "${TAG_NAME}")
-          SUBJECT=$(git log -1 --format="%s" "${TAG_NAME}")
+          BODY=$(git log -1 --format="%b" "refs/tags/${TAG_NAME}" --)
+          SUBJECT=$(git log -1 --format="%s" "refs/tags/${TAG_NAME}" --)
 
           if [ -n "${BODY}" ]; then
             NOTES=$(printf "### Smart PID Air Conditioner & Humidifier %s\n\n#### %s\n%s\n" "${TAG_NAME}" "${SUBJECT}" "${BODY}")

@@ -1924,3 +1924,78 @@ async def test_defect_14_corrupt_rls_covariance_rejected_and_reset_for_next_upda
     loaded.temp_rls.update([1.0, -2.0, 0.0], 0.05)
     assert loaded.temp_rls.sample_count == 1
     assert all(math.isfinite(v) for v in loaded.temp_rls.theta)
+
+
+@pytest.mark.asyncio
+async def test_pwm_mid_cycle_restart_keeps_min_on_time_and_tracks_actual_duty(
+    hass, virtual_clock, monkeypatch
+) -> None:
+    """Mid-cycle 25%->45% restart keeps min_on_time=300s and separates requested vs actual duty."""
+    _patch_fast_guard(monkeypatch)
+    _SwitchSimulator(hass)
+    t0 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=timezone.utc)
+    dt_util.set_utcnow(t0)
+
+    hass.states.async_set("sensor.indoor_pwm_diag", "22.0")
+    hass.states.async_set("switch.pwm_diag", "off")
+
+    entry, ent = await _setup_climate_entity(
+        hass,
+        entry_id="pwm_diag_restart",
+        data={
+            CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_HEATER,
+            CONF_CONTROL_MODE: CONTROL_MODE_SWITCH_PWM,
+            CONF_INDOOR_SENSOR: "sensor.indoor_pwm_diag",
+            CONF_TARGET_DEVICE: "switch.pwm_diag",
+            CONF_INITIAL_TARGET_TEMP: 23.0,
+            CONF_KP: 25.0,
+            CONF_KI: 0.0,
+            CONF_KD: 0.0,
+            CONF_KE: 0.0,
+            CONF_PWM_DURATION: 1200,
+            CONF_MIN_ON_TIME: 300,
+            CONF_MIN_OFF_TIME: 120,
+        },
+    )
+
+    try:
+        await ent.async_set_hvac_mode(HVACMode.HEAT)
+        assert ent._pid_output == 25.0
+        assert ent._pwm_state is True
+        assert hass.states.get("switch.pwm_diag").state == "on"
+
+        # 0->5 min ON (300s), then turns OFF at 5 min
+        await virtual_clock.advance(301.0)
+        assert ent._pwm_state is False
+        assert hass.states.get("switch.pwm_diag").state == "off"
+        attrs_5m = ent.extra_state_attributes
+        assert attrs_5m["pwm_duty_cycle"] == 25.0
+        assert attrs_5m["pwm_on_time"] == 300.0
+        assert attrs_5m["pwm_actual_on_time"] == 300.0
+        assert attrs_5m["pwm_actual_duty_cycle"] == 25.0
+
+        # Wait past min_off_time=120s to t0+420s (7 min), then raise PID output to 45%
+        await virtual_clock.advance(119.0)
+        hass.states.async_set("sensor.indoor_pwm_diag", "21.2")
+        await ent._async_calculate_and_control()
+        assert ent._pid_output == 45.0
+        assert ent._pwm_state is True
+        assert hass.states.get("switch.pwm_diag").state == "on"
+
+        # Scheduled cycle turn-off is at 9 min (t0+540s), but min_on_time=300s holds ON until 12 min
+        await virtual_clock.advance(121.0)
+        assert ent._pwm_state is True
+        assert hass.states.get("switch.pwm_diag").state == "on"
+
+        # Delayed OFF completes at 12 min (t0+720s): total ON = 300s + 300s = 600s (50.0%)
+        await virtual_clock.advance(180.0)
+        assert ent._pwm_state is False
+        assert hass.states.get("switch.pwm_diag").state == "off"
+        attrs_12m = ent.extra_state_attributes
+        assert attrs_12m["pwm_duty_cycle"] == 45.0
+        assert attrs_12m["pwm_on_time"] == 540.0
+        assert attrs_12m["pwm_actual_on_time"] == 600.0
+        assert attrs_12m["pwm_actual_duty_cycle"] == 50.0
+    finally:
+        await ent.async_will_remove_from_hass()
+        await async_unload_entry(hass, entry)

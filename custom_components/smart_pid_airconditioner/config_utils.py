@@ -211,11 +211,6 @@ def normalize_temperature_value(val: Any, unit: Any) -> float | None:
     return None
 
 
-def _convert_temperature_to_celsius(val: float, unit: Any) -> float:
-    """Internal alias preserving backwards compatibility."""
-    return convert_temperature_to_celsius(val, unit)
-
-
 def _parse_temp_string(raw: str) -> tuple[float | None, str | None]:
     """Parse a strict finite temperature string and optional inline unit suffix."""
     if raw.strip().lower() in _INVALID_STATES:
@@ -241,7 +236,7 @@ def parse_temperature_state(state_obj: Any, *, default_unit: Any = None) -> floa
     if isinstance(state_obj, (int, float, bool)):
         if not _is_finite_number(state_obj):
             return None
-        c_val = _convert_temperature_to_celsius(float(state_obj), default_unit)
+        c_val = convert_temperature_to_celsius(float(state_obj), default_unit)
         return c_val if math.isfinite(c_val) else None
 
     raw_attrs = getattr(state_obj, "attributes", None)
@@ -251,13 +246,13 @@ def parse_temperature_state(state_obj: Any, *, default_unit: Any = None) -> floa
     state_val = getattr(state_obj, "state", None)
     if isinstance(state_val, (int, float, bool)):
         if _is_finite_number(state_val):
-            c_val = _convert_temperature_to_celsius(float(state_val), state_unit)
+            c_val = convert_temperature_to_celsius(float(state_val), state_unit)
             if math.isfinite(c_val):
                 return c_val
     elif isinstance(state_val, str):
         parsed, inline_unit = _parse_temp_string(state_val)
         if parsed is not None:
-            c_val = _convert_temperature_to_celsius(parsed, inline_unit or state_unit)
+            c_val = convert_temperature_to_celsius(parsed, inline_unit or state_unit)
             if math.isfinite(c_val):
                 return c_val
 
@@ -275,13 +270,13 @@ def parse_temperature_state(state_obj: Any, *, default_unit: Any = None) -> floa
             continue
         if isinstance(val, (int, float, bool)):
             if _is_finite_number(val):
-                c_val = _convert_temperature_to_celsius(float(val), attr_unit)
+                c_val = convert_temperature_to_celsius(float(val), attr_unit)
                 if math.isfinite(c_val):
                     return c_val
         elif isinstance(val, str):
             parsed, inline_unit = _parse_temp_string(val)
             if parsed is not None:
-                c_val = _convert_temperature_to_celsius(parsed, inline_unit or attr_unit)
+                c_val = convert_temperature_to_celsius(parsed, inline_unit or attr_unit)
                 if math.isfinite(c_val):
                     return c_val
     return None

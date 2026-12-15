@@ -302,3 +302,115 @@ async def test_rls_restarts_with_five_valid_observations_after_sensor_gap(
 
     await runtime.async_step_learning(start + timedelta(minutes=9))
     assert updates == [([0.0, -12.0, 0.0], 0.0)]
+
+
+@pytest.mark.asyncio
+async def test_rls_block_slope_uses_elapsed_intervals_not_sample_count(
+    hass, monkeypatch
+) -> None:
+    """5 one-minute samples spanning 4 intervals (+0.10 C/min) report dy_per_min=0.10."""
+    from custom_components.smart_pid_airconditioner.ventilation import VentState, VentStatus
+
+    entry = ConfigEntry(entry_id="rls_slope_4m", title="RLS slope 4m", data={})
+    runtime = SmartPIDRuntime(hass, entry)
+    updates = []
+    monkeypatch.setattr(runtime.snapshot.temp_rls, "update", lambda *args: updates.append(args))
+    start = dt_util.utcnow()
+
+    for minute in range(5):
+        runtime.update_observation(
+            indoor_val=20.0 + 0.1 * minute,
+            outdoor_val=10.0,
+            target_val=23.0,
+            u_effort=1.0,
+            is_active=True,
+            is_heating=True,
+            vent_status=VentStatus(VentState.NORMAL, False, False, 0, False),
+        )
+        await runtime.async_step_learning(start + timedelta(minutes=minute))
+
+    assert len(updates) == 1
+    features, dy_per_min = updates[0]
+    assert features == pytest.approx([1.0, -10.2, 0.0], abs=1e-6)
+    assert dy_per_min == pytest.approx(0.10, abs=1e-6)
+
+
+@pytest.mark.asyncio
+async def test_atomic_save_failure_preserves_runtime_snapshot_and_state(
+    hass, monkeypatch
+) -> None:
+    """Save errors during reset or bootstrap apply keep previous snapshot/gains/dirty intact."""
+    from custom_components.smart_pid_airconditioner.learner import TuningParameters
+    from custom_components.smart_pid_airconditioner.storage import LearningStateSnapshot
+
+    entry = ConfigEntry(
+        entry_id="atomic_save_fail",
+        title="Atomic Save Fail",
+        data={
+            CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_COOLER,
+            CONF_CONTROL_MODE: CONTROL_MODE_CLIMATE_DELTA,
+            CONF_INDOOR_SENSOR: "sensor.room_temp",
+            CONF_TARGET_CLIMATE: "climate.ac_slave",
+        },
+        version=2,
+    )
+    hass.states.async_set("sensor.room_temp", "25.0")
+    hass.states.async_set("climate.ac_slave", "cool")
+    assert await async_setup_entry(hass, entry) is True
+    rt: SmartPIDRuntime = entry.runtime_data
+
+    try:
+        for i in range(4):
+            rt.snapshot.temp_rls.update([1.0, -5.0, 0.0], 0.05 + i * 0.005)
+        applied = TuningParameters(kp=33.0, ki=0.04, ke=0.5, ti_min=20.0)
+        rt.snapshot.safety.applied_params = applied
+        rt._applied_auto_params = applied
+        rt.recommended = rt._recompute_recommended()
+        rt._dirty = True
+        rt._snapshot_generation = 7
+        rt._reset_generation = 2
+        rt._apply_generation = 3
+
+        before_dict = rt.snapshot.to_dict()
+        before_rec = rt.recommended
+        before_applied = rt._applied_auto_params
+        before_gens = (
+            rt._snapshot_generation,
+            rt._reset_generation,
+            rt._apply_generation,
+        )
+
+        async def fail_save(_snapshot):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(rt.store, "async_save", fail_save)
+
+        with pytest.raises(OSError, match="disk full"):
+            await rt.async_reset_learning()
+
+        assert rt.snapshot.to_dict() == before_dict
+        assert rt.recommended == before_rec
+        assert rt._applied_auto_params == before_applied
+        assert rt._dirty is True
+        assert (
+            rt._snapshot_generation,
+            rt._reset_generation,
+            rt._apply_generation,
+        ) == before_gens
+
+        candidate = LearningStateSnapshot()
+        candidate.temp_rls.update([1.0, -4.0, 0.0], 0.12)
+        with pytest.raises(OSError, match="disk full"):
+            await rt.async_apply_bootstrapped_snapshot(candidate)
+
+        assert rt.snapshot.to_dict() == before_dict
+        assert rt.recommended == before_rec
+        assert rt._applied_auto_params == before_applied
+        assert rt._dirty is True
+        assert (
+            rt._snapshot_generation,
+            rt._reset_generation,
+            rt._apply_generation,
+        ) == before_gens
+    finally:
+        await async_unload_entry(hass, entry)

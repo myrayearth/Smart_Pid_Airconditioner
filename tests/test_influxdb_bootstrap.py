@@ -1352,3 +1352,233 @@ async def test_device_discovery_failure_logs_diagnostics_and_hint(hass, caplog) 
     await async_unload_entry(hass, entry)
 
 
+@pytest.mark.asyncio
+async def test_switch_pwm_u_effort_parity_and_influx_rls_slope(hass) -> None:
+    """Switch PWM live (climate/humidifier) and InfluxDB replay share binary u_effort and 4-min RLS slope."""
+    from custom_components.smart_pid_airconditioner.climate import (
+        SmartPIDThermostatEntity,
+        async_setup_entry as async_setup_climate,
+    )
+    from custom_components.smart_pid_airconditioner.const import (
+        CONF_INITIAL_TARGET_TEMP,
+        CONF_KD,
+        CONF_MIN_OFF_TIME,
+        CONF_MIN_ON_TIME,
+        CONF_PWM_DURATION,
+        CONF_TARGET_CLIMATE,
+        CONTROL_MODE_CLIMATE_DELTA,
+    )
+    from custom_components.smart_pid_airconditioner.humidifier import (
+        SmartPIDHumidifierEntity,
+        async_setup_entry as async_setup_humidifier,
+    )
+    from custom_components.smart_pid_airconditioner.influxdb_bootstrap import (
+        _ReplayHass,
+        _ReplayLoopState,
+        _StateMatcher,
+        _replay_chunk_sync,
+    )
+    from custom_components.smart_pid_airconditioner.learner import TuningSafetyManager
+    from custom_components.smart_pid_airconditioner.ventilation import VentilationGuard
+
+    async def _on(call):
+        hass.states.async_set(call.data["entity_id"], "on")
+
+    async def _off(call):
+        hass.states.async_set(call.data["entity_id"], "off")
+
+    hass.services.async_register("switch", "turn_on", _on)
+    hass.services.async_register("switch", "turn_off", _off)
+    hass.services.async_register("homeassistant", "turn_on", _on)
+    hass.services.async_register("homeassistant", "turn_off", _off)
+    hass.services.async_register("climate", "set_hvac_mode", lambda call: None)
+    hass.services.async_register("climate", "set_temperature", lambda call: None)
+    hass.services.async_register("climate", "set_fan_mode", lambda call: None)
+
+    now = datetime(2026, 11, 24, 6, 0, 0, tzinfo=timezone.utc)
+    dt_util.set_utcnow(now)
+
+    # 1) Climate switch_pwm at 25% PID output reports u_effort=1.0 when ON and 0.0 when OFF
+    hass.states.async_set("sensor.pwm_temp", "22.0")
+    hass.states.async_set("switch.pwm_heat", "off")
+    pwm_entry = ConfigEntry(
+        entry_id="u_eff_pwm_clim",
+        title="PWM Clim Effort",
+        data={
+            CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_HEATER,
+            CONF_CONTROL_MODE: CONTROL_MODE_SWITCH_PWM,
+            CONF_INDOOR_SENSOR: "sensor.pwm_temp",
+            CONF_TARGET_DEVICE: "switch.pwm_heat",
+            CONF_INITIAL_TARGET_TEMP: 23.0,
+            CONF_KP: 25.0,
+            CONF_KI: 0.0,
+            CONF_KD: 0.0,
+            CONF_KE: 0.0,
+            CONF_PWM_DURATION: 1200,
+            CONF_MIN_ON_TIME: 300,
+            CONF_MIN_OFF_TIME: 120,
+        },
+        version=2,
+    )
+    assert await async_setup_entry(hass, pwm_entry) is True
+    clim_ents: list[SmartPIDThermostatEntity] = []
+    await async_setup_climate(hass, pwm_entry, lambda items, _=False: clim_ents.extend(items))
+    clim = clim_ents[0]
+    clim.hass = hass
+    await clim.async_added_to_hass()
+    await clim.async_set_hvac_mode("heat")
+    assert clim._pid_output == 25.0
+    assert clim._pwm_state is True
+    assert pwm_entry.runtime_data._obs_u_effort == pytest.approx(1.0)
+
+    # Manual override: physically ON -> 1.0, physically OFF -> 0.0
+    clim._manual_override_until = dt_util.utcnow() + timedelta(minutes=10)
+    hass.states.async_set("switch.pwm_heat", "on")
+    await clim._async_calculate_and_control(force=True)
+    assert pwm_entry.runtime_data._obs_u_effort == pytest.approx(1.0)
+    hass.states.async_set("switch.pwm_heat", "off")
+    await clim._async_calculate_and_control(force=True)
+    assert pwm_entry.runtime_data._obs_u_effort == pytest.approx(0.0)
+    await clim.async_will_remove_from_hass()
+    await async_unload_entry(hass, pwm_entry)
+
+    # 2) Humidifier switch_pwm at 25% PID output reports u_effort=1.0 when ON and 0.0 when OFF
+    hass.states.async_set("sensor.pwm_hum", "49.0")
+    hass.states.async_set("switch.pwm_hum_sw", "off")
+    hum_entry = ConfigEntry(
+        entry_id="u_eff_pwm_hum",
+        title="PWM Hum Effort",
+        data={
+            CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_HUMIDIFIER,
+            CONF_CONTROL_MODE: CONTROL_MODE_SWITCH_PWM,
+            CONF_INDOOR_SENSOR: "sensor.pwm_hum",
+            CONF_TARGET_DEVICE: "switch.pwm_hum_sw",
+            CONF_INITIAL_TARGET_TEMP: 50.0,
+            CONF_KP: 25.0,
+            CONF_KI: 0.0,
+            CONF_KD: 0.0,
+            CONF_KE: 0.0,
+            CONF_PWM_DURATION: 1200,
+            CONF_MIN_ON_TIME: 300,
+            CONF_MIN_OFF_TIME: 120,
+        },
+        version=2,
+    )
+    assert await async_setup_entry(hass, hum_entry) is True
+    hum_ents: list[SmartPIDHumidifierEntity] = []
+    await async_setup_humidifier(hass, hum_entry, lambda items, _=False: hum_ents.extend(items))
+    hum = hum_ents[0]
+    hum.hass = hass
+    await hum.async_added_to_hass()
+    await hum.async_turn_on()
+    assert hum._pid_output == 25.0
+    assert hum._pwm_state is True
+    assert hum_entry.runtime_data._obs_u_effort == pytest.approx(1.0)
+    dt_util.set_utcnow(now + timedelta(seconds=310))
+    hass.states.async_set("sensor.pwm_hum", "51.0")
+    await hum._async_calculate_and_control(force=True)
+    assert hum._pwm_state is False
+    assert hum_entry.runtime_data._obs_u_effort == pytest.approx(0.0)
+    await hum.async_will_remove_from_hass()
+    await async_unload_entry(hass, hum_entry)
+
+    # 3) Climate delta mode continues to pass proportional effort (output / 100.0)
+    hass.states.async_set("sensor.delta_temp", "22.0")
+    hass.states.async_set("climate.delta_slave", "heat")
+    delta_entry = ConfigEntry(
+        entry_id="u_eff_delta_clim",
+        title="Delta Clim Effort",
+        data={
+            CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_HEATER,
+            CONF_CONTROL_MODE: CONTROL_MODE_CLIMATE_DELTA,
+            CONF_INDOOR_SENSOR: "sensor.delta_temp",
+            CONF_TARGET_CLIMATE: "climate.delta_slave",
+            CONF_INITIAL_TARGET_TEMP: 23.0,
+            CONF_KP: 25.0,
+            CONF_KI: 0.0,
+            CONF_KD: 0.0,
+            CONF_KE: 0.0,
+        },
+        version=2,
+    )
+    assert await async_setup_entry(hass, delta_entry) is True
+    delta_ents: list[SmartPIDThermostatEntity] = []
+    await async_setup_climate(hass, delta_entry, lambda items, _=False: delta_ents.extend(items))
+    delta_clim = delta_ents[0]
+    delta_clim.hass = hass
+    await delta_clim.async_added_to_hass()
+    await delta_clim.async_set_hvac_mode("heat")
+    assert delta_clim._pid_output == 25.0
+    assert delta_entry.runtime_data._obs_u_effort == pytest.approx(0.25)
+    await delta_clim.async_will_remove_from_hass()
+    await async_unload_entry(hass, delta_entry)
+
+    # 4) InfluxDB replay uses identical binary u_effort (3 ON, 2 OFF -> u_avg=0.6) & 4-min RLS slope
+    class _SpyRls:
+        def __init__(self) -> None:
+            self.calls: list[tuple[list[float], float]] = []
+
+        def update(self, x: list[float], y: float) -> bool:
+            self.calls.append((x, y))
+            return True
+
+    class _SpyCoasting:
+        def __init__(self) -> None:
+            self.phase = CyclePhase.IDLE
+            self.emitter_charge = 0.0
+            self.steps: list[tuple[bool, float]] = []
+
+        def step_cycle(self, *, is_active: bool, u_effort: float, **_kwargs: Any) -> None:
+            self.steps.append((bool(is_active), float(u_effort)))
+
+        def consume_completed_cycle(self) -> None:
+            return None
+
+        def abort_cycle_to_idle(self) -> None:
+            pass
+
+    replay_hass = _ReplayHass()
+    rls_spy = _SpyRls()
+    coasting_spy = _SpyCoasting()
+    state = _ReplayLoopState(
+        is_humidity=False,
+        target_unit="c",
+        min_temp=None,
+        max_temp=None,
+        min_hum=None,
+        max_hum=None,
+        rls=rls_spy,
+        coasting=coasting_spy,
+        safety=TuningSafetyManager(),
+        vent_guard=VentilationGuard(mode="disabled"),
+        replay_hass=replay_hass,
+        device_matcher=_StateMatcher(kind="device"),
+        vent_matchers={},
+        vent_specs_keys=(),
+        cur_vent_states={},
+        cur_dev_active=True,
+        cur_dev_heating=True,
+        has_dev_seed=True,
+    )
+    _replay_chunk_sync(
+        state,
+        now,
+        5,
+        {m: 20.0 + 0.1 * m for m in range(5)},
+        {},
+        {m: 10.0 for m in range(5)},
+        [(0, 1), (3, 0)],
+        {},
+    )
+    assert coasting_spy.steps == [
+        (True, 1.0),
+        (True, 1.0),
+        (True, 1.0),
+        (False, 0.0),
+        (False, 0.0),
+    ]
+    assert len(rls_spy.calls) == 1
+    assert rls_spy.calls[0][0] == pytest.approx([0.6, -10.2, 0.0], abs=1e-6)
+    assert rls_spy.calls[0][1] == pytest.approx(0.10, abs=1e-6)
+
+

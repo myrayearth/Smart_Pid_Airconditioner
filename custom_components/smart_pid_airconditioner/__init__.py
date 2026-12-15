@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from datetime import datetime
 import logging
@@ -423,7 +424,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     reserved_devices: list[str] = []
     runtime: SmartPIDRuntime | None = None
-    runtime_started = False
     platforms_forwarded = False
     try:
         for dev_id in target_devices:
@@ -432,38 +432,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         runtime = SmartPIDRuntime(hass, entry)
         await runtime.async_setup()
-        runtime_started = True
         entry.runtime_data = runtime
         hass.data[DOMAIN][entry.entry_id] = runtime
         platforms_forwarded = True
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    except Exception:
-        if platforms_forwarded:
-            try:
-                await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
-            except Exception as plat_err:
-                _LOGGER.warning(
-                    "Error unloading platforms during failed setup for %s: %s",
-                    entry.entry_id,
-                    plat_err,
-                )
-        if runtime is not None and runtime_started:
-            try:
-                await runtime.async_unload()
-            except Exception as unload_err:
-                _LOGGER.warning(
-                    "Error rolling back runtime during failed setup for %s: %s",
-                    entry.entry_id,
-                    unload_err,
-                )
-        if runtime is not None:
-            if hass.data[DOMAIN].get(entry.entry_id) is runtime:
-                hass.data[DOMAIN].pop(entry.entry_id, None)
-            if getattr(entry, "runtime_data", None) is runtime:
-                entry.runtime_data = None
-        for dev_id in reversed(reserved_devices):
-            if owners.get(dev_id) == entry.entry_id:
-                owners.pop(dev_id, None)
+    except BaseException:
+        try:
+            if platforms_forwarded:
+                try:
+                    await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+                except (Exception, asyncio.CancelledError) as plat_err:
+                    _LOGGER.warning(
+                        "Error unloading platforms during failed setup for %s: %s",
+                        entry.entry_id,
+                        plat_err,
+                    )
+            if runtime is not None:
+                try:
+                    await runtime.async_unload()
+                except (Exception, asyncio.CancelledError) as unload_err:
+                    _LOGGER.warning(
+                        "Error rolling back runtime during failed setup for %s: %s",
+                        entry.entry_id,
+                        unload_err,
+                    )
+        finally:
+            if runtime is not None:
+                if hass.data[DOMAIN].get(entry.entry_id) is runtime:
+                    hass.data[DOMAIN].pop(entry.entry_id, None)
+                if getattr(entry, "runtime_data", None) is runtime:
+                    entry.runtime_data = None
+            for dev_id in reversed(reserved_devices):
+                if owners.get(dev_id) == entry.entry_id:
+                    owners.pop(dev_id, None)
         raise
     return True
 

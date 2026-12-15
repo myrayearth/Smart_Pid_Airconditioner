@@ -197,3 +197,13 @@ def test_flow_schemas_builders_and_validators() -> None:
         {"thermostat_type": THERMOSTAT_TYPE_HEATER, "target_climate": "climate.boiler"},
         is_pwm=False,
     )
+
+
+def test_removed_convert_temperature_alias() -> None:
+    """Internal _convert_temperature_to_celsius alias is removed while parsing still works."""
+    import custom_components.smart_pid_airconditioner.config_utils as config_utils
+
+    assert not hasattr(config_utils, "_convert_temperature_to_celsius")
+    assert parse_temperature_state(_DummyState("68.0", {"unit_of_measurement": "°F"})) == pytest.approx(20.0)
+    assert parse_temperature_state(_DummyState("293.15 K")) == pytest.approx(20.0)
+    assert parse_temperature_state(21.5) == pytest.approx(21.5)

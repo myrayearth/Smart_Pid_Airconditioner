@@ -164,6 +164,7 @@ class SmartPIDRuntime:
         self._snapshot_generation: int = 0
         self._reset_generation: int = 0
         self._apply_generation: int = 0
+        self._snapshot_lock = asyncio.Lock()
 
         # Config cache
         self.tuning_mode: str = str(self._get_setting(CONF_TUNING_MODE, DEFAULT_TUNING_MODE))
@@ -391,13 +392,14 @@ class SmartPIDRuntime:
                 if asyncio.isfuture(task):
                     with contextlib.suppress(asyncio.CancelledError):
                         await task
-        if self._dirty:
-            try:
-                await self.store.async_save(self.snapshot)
-            except Exception:
-                _LOGGER.exception("Could not save learning state while unloading %s", self.entry.entry_id)
-            else:
-                self._dirty = False
+        async with self._snapshot_lock:
+            if self._dirty:
+                try:
+                    await self.store.async_save(self.snapshot)
+                except Exception:
+                    _LOGGER.exception("Could not save learning state while unloading %s", self.entry.entry_id)
+                else:
+                    self._dirty = False
 
     def update_observation(
         self,
@@ -583,6 +585,13 @@ class SmartPIDRuntime:
 
     async def async_step_learning(self, now: datetime | None = None) -> None:
         """Advance learning by 1 minute (public for deterministic testing)."""
+        async with self._snapshot_lock:
+            should_notify = self._step_learning_locked(now=now)
+        if should_notify:
+            self._notify_subscribers()
+
+    def _step_learning_locked(self, now: datetime | None = None) -> bool:
+        """Advance learning state by 1 minute while holding _snapshot_lock."""
         val_in, val_out, fb_reason = self._resolve_learning_values()
         if fb_reason is not None:
             self.fallback_reason = fb_reason
@@ -591,7 +600,7 @@ class SmartPIDRuntime:
 
         if val_in is None:
             self._reset_rls_block()
-            return
+            return False
 
         if (
             self.is_humidity
@@ -600,8 +609,7 @@ class SmartPIDRuntime:
         ):
             self.snapshot.coasting.mark_contaminated("aux_temp_unavailable")
             self._reset_rls_block()
-            self._notify_subscribers()
-            return
+            return True
 
         blocked = (
             self._obs_vent_status.should_block_learning
@@ -660,8 +668,7 @@ class SmartPIDRuntime:
                             "now_ts": now_ts,
                         }
                     )
-                self._notify_subscribers()
-                return
+                return True
 
         # 1. Step 4-phase DynamicCoastingLearner (1-minute resolution)
         self.snapshot.coasting.step_cycle(
@@ -697,7 +704,8 @@ class SmartPIDRuntime:
 
         if self._block_minutes >= 5:
             if not self._block_contaminated and self._block_start_val is not None:
-                dy_per_min = (self._block_end_val - self._block_start_val) / float(self._block_minutes)
+                elapsed_min = float(max(1, self._block_minutes - 1))
+                dy_per_min = (self._block_end_val - self._block_start_val) / elapsed_min
                 u_avg = self._block_u_sum / float(self._block_minutes)
                 diff_avg = self._block_out_diff_sum / float(self._block_minutes)
                 aux_avg = self._block_aux_heat_sum / float(self._block_minutes)
@@ -715,7 +723,7 @@ class SmartPIDRuntime:
 
             self._reset_rls_block()
 
-        self._notify_subscribers()
+        return True
 
     def _reset_rls_block(self) -> None:
         """Discard the current block and its accumulated observations."""
@@ -1079,25 +1087,28 @@ class SmartPIDRuntime:
     async def async_reset_learning(self) -> None:
         """Reset all learned models, coasting history, and safety snapshots."""
         tau_em, coast_win, peak_delta = self._resolve_coasting_settings()
-        self._reset_generation += 1
-        self._snapshot_generation += 1
-        self.snapshot = LearningStateSnapshot(
+        new_snapshot = LearningStateSnapshot(
             inertia_profile=self.inertia_profile,
             tau_em_min=tau_em,
             max_coast_window_min=coast_win,
             peak_confirm_delta=peak_delta,
             learning_unit=self.learning_unit,
         )
-        self.recommended = self._recompute_recommended()
-        self._applied_auto_params = None
-        self.fallback_reason = None
-        self._reset_rls_block()
-        self._outage_buffered_ticks.clear()
-        self._outage_pre_active = None
-        self._device_unavailable_since = None
-        self._dirty = False
-        await self.store.async_save(self.snapshot)
-        self._notify_subscribers()
+        async with self._snapshot_lock:
+            await self.store.async_save(new_snapshot)
+            self._reset_generation += 1
+            self._snapshot_generation += 1
+            self.snapshot = new_snapshot
+            self.recommended = self._recompute_recommended()
+            self._applied_auto_params = None
+            self.fallback_reason = None
+            self._reset_rls_block()
+            self._outage_buffered_ticks.clear()
+            self._outage_pre_active = None
+            self._device_unavailable_since = None
+            self._dirty = False
+        if self.is_active_runtime():
+            self._notify_subscribers()
 
     def get_bootstrap_defaults(self) -> dict[str, Any]:
         """Resolve configured sensor, device, and ventilation entity IDs for bootstrapping."""
@@ -1177,48 +1188,49 @@ class SmartPIDRuntime:
         expected_apply_generation: int | None = None,
     ) -> None:
         """Atomically replace learning snapshot from historical bootstrap, persist, and notify."""
-        if not self.is_active_runtime():
-            raise HomeAssistantError("Runtime is unloaded or no longer active.")
-        if (
-            expected_reset_generation is not None
-            and self._reset_generation != expected_reset_generation
-        ):
-            raise HomeAssistantError("Learning state was reset while bootstrap was running.")
-        if (
-            expected_apply_generation is not None
-            and self._apply_generation != expected_apply_generation
-        ):
-            raise HomeAssistantError("Another bootstrap snapshot was already applied while running.")
-        if (
-            expected_snapshot_generation is not None
-            and self._snapshot_generation != expected_snapshot_generation
-        ):
-            raise HomeAssistantError("Learning snapshot changed while bootstrap was running.")
-        if snapshot.learning_unit is not None and snapshot.learning_unit != self.learning_unit:
-            raise HomeAssistantError(
-                f"Bootstrapped snapshot unit {snapshot.learning_unit!r} does not match runtime unit {self.learning_unit!r}."
-            )
-        snapshot.learning_unit = self.learning_unit
+        async with self._snapshot_lock:
+            if not self.is_active_runtime():
+                raise HomeAssistantError("Runtime is unloaded or no longer active.")
+            if (
+                expected_reset_generation is not None
+                and self._reset_generation != expected_reset_generation
+            ):
+                raise HomeAssistantError("Learning state was reset while bootstrap was running.")
+            if (
+                expected_apply_generation is not None
+                and self._apply_generation != expected_apply_generation
+            ):
+                raise HomeAssistantError("Another bootstrap snapshot was already applied while running.")
+            if (
+                expected_snapshot_generation is not None
+                and self._snapshot_generation != expected_snapshot_generation
+            ):
+                raise HomeAssistantError("Learning snapshot changed while bootstrap was running.")
+            if snapshot.learning_unit is not None and snapshot.learning_unit != self.learning_unit:
+                raise HomeAssistantError(
+                    f"Bootstrapped snapshot unit {snapshot.learning_unit!r} does not match runtime unit {self.learning_unit!r}."
+                )
+            snapshot.learning_unit = self.learning_unit
 
-        tau_em, coast_win, peak_delta = self._resolve_coasting_settings()
-        snapshot.coasting.apply_profile_settings(
-            self.inertia_profile,
-            tau_em_min=tau_em,
-            max_coast_window_min=coast_win,
-            peak_confirm_delta=peak_delta,
-        )
-        self._snapshot_generation += 1
-        self._apply_generation += 1
-        self.snapshot = snapshot
-        self.recommended = self._recompute_recommended()
-        self._applied_auto_params = snapshot.safety.applied_params
-        self.fallback_reason = None
-        self._reset_rls_block()
-        self._outage_buffered_ticks.clear()
-        self._outage_pre_active = None
-        self._device_unavailable_since = None
-        self._dirty = False
-        await self.store.async_save(self.snapshot)
+            tau_em, coast_win, peak_delta = self._resolve_coasting_settings()
+            snapshot.coasting.apply_profile_settings(
+                self.inertia_profile,
+                tau_em_min=tau_em,
+                max_coast_window_min=coast_win,
+                peak_confirm_delta=peak_delta,
+            )
+            await self.store.async_save(snapshot)
+            self._snapshot_generation += 1
+            self._apply_generation += 1
+            self.snapshot = snapshot
+            self.recommended = self._recompute_recommended()
+            self._applied_auto_params = snapshot.safety.applied_params
+            self.fallback_reason = None
+            self._reset_rls_block()
+            self._outage_buffered_ticks.clear()
+            self._outage_pre_active = None
+            self._device_unavailable_since = None
+            self._dirty = False
         if not self.is_active_runtime():
             return
         self._notify_subscribers()
