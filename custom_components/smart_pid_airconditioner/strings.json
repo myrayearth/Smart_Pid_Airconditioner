@@ -1291,7 +1291,7 @@
         },
         "ventilation_sensor_map": {
           "name": "환기 센서별 개별 매핑 (인버트 센서용, 선택)",
-          "description": "특정 문열림 센서의 열림/닫힘 값을 개별 지정합니다 (예: {\"binary_sensor.inverted_door\": {\"open\": [0, \"off\"], \"closed\": [1, \"on\"]}})."
+          "description": "환기 센서별로 열림과 닫힘으로 인식할 값을 지정합니다."
         }
       }
     }
