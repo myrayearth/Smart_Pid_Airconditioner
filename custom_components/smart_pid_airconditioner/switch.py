@@ -25,6 +25,7 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = []
     if is_heating_type(runtime.thermostat_type):
         entities.append(SmartPIDSunriseSavingSwitch(entry, runtime))
+        entities.append(SmartPIDVentRecoverySwitch(entry, runtime))
     if not is_humidity_type(runtime.thermostat_type):
         entities.append(SmartPIDPredictiveOnSwitch(entry, runtime))
     if entities:
@@ -85,3 +86,37 @@ class SmartPIDPredictiveOnSwitch(SmartPIDRuntimeEntityMixin, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._runtime.async_set_predictive_on_enabled(False)
+
+
+class SmartPIDVentRecoverySwitch(SmartPIDRuntimeEntityMixin, SwitchEntity):
+    """Live toggle switch for post-ventilation recovery heating cap on heating controllers."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, entry: ConfigEntry, runtime: SmartPIDRuntime) -> None:
+        self._init_runtime_entity(entry, runtime, "vent_recovery_control")
+
+    @property
+    def is_on(self) -> bool:
+        return self._runtime.vent_recovery_control_enabled
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        vl = self._runtime.snapshot.vent_learner
+        return {
+            "rebound_ratio": (
+                round(vl.rebound_ratio, 4) if vl.rebound_ratio is not None else None
+            ),
+            "vent_heat_min_per_c": (
+                round(vl.vent_heat_min_per_c, 2)
+                if vl.vent_heat_min_per_c is not None
+                else None
+            ),
+            "learned_episodes": vl.total_learned_episodes,
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._runtime.async_set_vent_recovery_control_enabled(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._runtime.async_set_vent_recovery_control_enabled(False)

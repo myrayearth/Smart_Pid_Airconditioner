@@ -1712,3 +1712,6 @@ class TuningSafetyManager:
             except (TypeError, ValueError):
                 obj.applied_params = None
         return obj
+
+
+from .vent_learner import VentLearnPhase, VentilationThermalLearner  # noqa: E402,F401

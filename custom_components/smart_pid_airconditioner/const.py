@@ -395,6 +395,10 @@ DEFAULT_SUNRISE_SAVING_END = "10:00:00"
 CONF_PREDICTIVE_ON_ENABLED = "predictive_on_enabled"
 DEFAULT_PREDICTIVE_ON_ENABLED = False
 
+# Stage 12: Ventilation Thermal Recovery Learning & Control
+CONF_VENT_RECOVERY_CONTROL = "vent_recovery_control"
+DEFAULT_VENT_RECOVERY_CONTROL = False
+
 # Stage 11: Absolute Overheat Safety Latch
 OVERHEAT_LATCH_TEMP_C = 35.0
 OVERHEAT_RESET_TEMP_C = 34.0

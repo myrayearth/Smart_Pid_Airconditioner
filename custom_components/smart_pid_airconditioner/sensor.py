@@ -185,9 +185,33 @@ class SmartPIDVentilationStateSensor(_BaseSmartPIDDiagnosticSensor):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         st = self._runtime._obs_vent_status
+        vl = self._runtime.snapshot.vent_learner
+        plan = self._runtime.get_vent_recovery_plan()
+        summary = plan if plan is not None else vl.last_episode_summary
         return {
             "cooldown_remaining_seconds": st.cooldown_remaining_sec,
             "should_pause_control": st.should_pause_control,
             "should_block_learning": st.should_block_learning,
             "degraded": st.degraded,
+            "vent_learn_phase": vl.phase.value,
+            "vent_learned_episodes": vl.total_learned_episodes,
+            "vent_rebound_ratio": (
+                round(vl.rebound_ratio, 4) if vl.rebound_ratio is not None else None
+            ),
+            "vent_heat_min_per_c": (
+                round(vl.vent_heat_min_per_c, 2)
+                if vl.vent_heat_min_per_c is not None
+                else None
+            ),
+            "last_vent_drop_c": summary.get("t_drop") if isinstance(summary, dict) else None,
+            "last_vent_delta_io_c": summary.get("delta_io") if isinstance(summary, dict) else None,
+            "last_expected_rebound_temp": (
+                summary.get("expected_rebound_temp") if isinstance(summary, dict) else None
+            ),
+            "recommended_vent_heat_min": (
+                summary.get("recommended_heat_min") if isinstance(summary, dict) else None
+            ),
+            "remaining_vent_heat_min": (
+                plan.get("remaining_heat_min") if isinstance(plan, dict) else None
+            ),
         }

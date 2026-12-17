@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import logging
 from typing import Any, Callable
 
@@ -15,6 +16,7 @@ from .learner import (
     INERTIA_FAST_AIR,
     TuningSafetyManager,
 )
+from .vent_learner import VentilationThermalLearner
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -32,6 +34,7 @@ class LearningStateSnapshot:
         hum_rls: HuberRLS | None = None,
         coasting: DynamicCoastingLearner | None = None,
         safety: TuningSafetyManager | None = None,
+        vent_learner: VentilationThermalLearner | None = None,
         inertia_profile: str = INERTIA_FAST_AIR,
         tau_em_min: float | None = None,
         max_coast_window_min: float | None = None,
@@ -55,6 +58,7 @@ class LearningStateSnapshot:
             peak_confirm_delta=0.1 if peak_confirm_delta is None else peak_confirm_delta,
         )
         self.safety = safety or TuningSafetyManager()
+        self.vent_learner = vent_learner or VentilationThermalLearner()
         self.learning_unit: str | None = learning_unit
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,6 +68,7 @@ class LearningStateSnapshot:
             "hum_rls": self.hum_rls.to_dict(),
             "coasting": self.coasting.to_dict(),
             "safety": self.safety.to_dict(),
+            "vent_learner": self.vent_learner.to_dict(),
         }
 
     @classmethod
@@ -80,6 +85,12 @@ class LearningStateSnapshot:
             if isinstance(learning_unit_raw, str) and learning_unit_raw
             else None
         )
+        vent_raw = data.get("vent_learner")
+        vent_learner = (
+            VentilationThermalLearner.from_dict(vent_raw)
+            if isinstance(vent_raw, Mapping)
+            else None
+        )
         return cls(
             temp_rls=temp_rls,
             hum_rls=hum_rls,
@@ -93,6 +104,7 @@ class LearningStateSnapshot:
                 if "safety" in data
                 else None
             ),
+            vent_learner=vent_learner,
             learning_unit=learning_unit,
         )
 

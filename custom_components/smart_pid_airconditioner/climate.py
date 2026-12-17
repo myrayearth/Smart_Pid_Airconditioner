@@ -2549,6 +2549,11 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                     if self._runtime is not None and self._is_heating
                     else False
                 )
+                vent_recovery_cap = bool(
+                    self._is_heating
+                    and self._runtime is not None
+                    and self._runtime.should_cap_vent_recovery_heating()
+                )
                 early_stop_triggered = sensor_valid and (
                     (
                         early_stop_pred > 0.0
@@ -2560,6 +2565,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                         and self._pid_error is not None
                         and self._pid_error <= max(0.0, early_stop_pred)
                     )
+                    or vent_recovery_cap
                 )
 
                 preheat_margin = (

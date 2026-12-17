@@ -1148,6 +1148,40 @@
           "open_debounce": "Open debounce",
           "ventilating": "Ventilating (control paused)",
           "post_close_cooldown": "Post-close cooldown"
+        },
+        "state_attributes": {
+          "vent_learn_phase": {
+            "name": "Ventilation Learning Phase",
+            "state": {
+              "idle": "Idle",
+              "ventilating": "Tracking Ventilation",
+              "observing_recovery": "Observing Recovery"
+            }
+          },
+          "vent_learned_episodes": {
+            "name": "Learned Ventilation Episodes"
+          },
+          "vent_rebound_ratio": {
+            "name": "Learned Natural Rebound Ratio"
+          },
+          "vent_heat_min_per_c": {
+            "name": "Recovery Heating Rate (min/°C)"
+          },
+          "last_vent_drop_c": {
+            "name": "Last Ventilation Drop (°C)"
+          },
+          "last_vent_delta_io_c": {
+            "name": "Last Indoor-Outdoor Delta (°C)"
+          },
+          "last_expected_rebound_temp": {
+            "name": "Expected Rebound Temperature (°C)"
+          },
+          "recommended_vent_heat_min": {
+            "name": "Recommended Recovery Heat (min)"
+          },
+          "remaining_vent_heat_min": {
+            "name": "Remaining Recovery Heat (min)"
+          }
         }
       }
     },
@@ -1163,6 +1197,20 @@
           },
           "effective_dead_time_min": {
             "name": "Effective Dead Time θ (min)"
+          }
+        }
+      },
+      "vent_recovery_control": {
+        "name": "Ventilation Recovery Control",
+        "state_attributes": {
+          "rebound_ratio": {
+            "name": "Learned Natural Rebound Ratio"
+          },
+          "vent_heat_min_per_c": {
+            "name": "Recovery Heating Rate (min/°C)"
+          },
+          "learned_episodes": {
+            "name": "Learned Ventilation Episodes"
           }
         }
       }

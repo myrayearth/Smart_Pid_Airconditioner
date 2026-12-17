@@ -1148,6 +1148,40 @@
           "open_debounce": "열림 감지 대기",
           "ventilating": "환기 중 (제어 일시정지)",
           "post_close_cooldown": "닫힘 후 학습 안정화"
+        },
+        "state_attributes": {
+          "vent_learn_phase": {
+            "name": "환기 학습 단계",
+            "state": {
+              "idle": "대기",
+              "ventilating": "환기 중 추적",
+              "observing_recovery": "복구 관찰 중"
+            }
+          },
+          "vent_learned_episodes": {
+            "name": "학습된 환기 에피소드 수"
+          },
+          "vent_rebound_ratio": {
+            "name": "학습된 자연 복귀율"
+          },
+          "vent_heat_min_per_c": {
+            "name": "1°C당 복구 난방 시간 (분)"
+          },
+          "last_vent_drop_c": {
+            "name": "직전 환기 온도 하락량 (°C)"
+          },
+          "last_vent_delta_io_c": {
+            "name": "직전 환기 실내외 온도차 (°C)"
+          },
+          "last_expected_rebound_temp": {
+            "name": "예상 자연 복귀 온도 (°C)"
+          },
+          "recommended_vent_heat_min": {
+            "name": "추천 복구 난방 시간 (분)"
+          },
+          "remaining_vent_heat_min": {
+            "name": "남은 복구 난방 시간 (분)"
+          }
         }
       }
     },
@@ -1163,6 +1197,20 @@
           },
           "effective_dead_time_min": {
             "name": "유효 반응 지연 θ (분)"
+          }
+        }
+      },
+      "vent_recovery_control": {
+        "name": "환기 복구 자동 제어",
+        "state_attributes": {
+          "rebound_ratio": {
+            "name": "학습된 자연 복귀율"
+          },
+          "vent_heat_min_per_c": {
+            "name": "1°C당 복구 난방 시간 (분)"
+          },
+          "learned_episodes": {
+            "name": "학습된 환기 에피소드 수"
           }
         }
       }

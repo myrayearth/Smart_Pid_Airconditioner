@@ -7,6 +7,22 @@
 
 ---
 
+## [0.7.0] - 2026-12-17
+
+### Added & Improved
+- **난방 전용 환기 열역학 학습 엔진 (`VentilationThermalLearner`) 추가 (`vent_learner.py`, `storage.py`, `runtime.py`)**:
+  - 난방(`heater` / `heat_cool` 난방 방향) 컨트롤러에서 환기 전 온도·실외 온도·실내외 온도차(`ΔT`)·환기 중 온도 하락량·환기 후 자연 복귀 상승량(트랙 A) 및 난방 동반 복구 시간(트랙 B)을 1분 주기로 추적·학습합니다.
+  - 환기 지속시간 버킷(`short` / `medium` / `long`) 및 실내외 온도차 5°C 밴드별 자연 복귀율과 순 열손실 1°C당 필요 난방 시간(`vent_heat_min_per_c`)을 EWMA로 학습하고, 환기 종료 시 예상 자연 복귀 온도 및 추천 필요 난방 시간(`recommended_heat_min`)을 산출합니다.
+  - 구버전 `.storage` 스냅샷(`vent_learner` 키 누락)에 대한 하위 호환 복원과 재환기·수동 조작·통신 두절·일사 급등 오염 방어를 포함했습니다.
+- **환기 복구 자동 제어 스위치 및 조기 과열 억제 (`switch.py`, `climate.py`, `const.py`)**:
+  - 난방 컨트롤러에 `환기 복구 자동 제어`(`vent_recovery_control`, 기본값 `OFF`) 설정 스위치를 추가했습니다.
+  - `adaptive_auto` 모드 + 스위치 `ON` + 유효 에피소드 3건 이상일 때 추천 난방 시간을 소진하거나 예상 자연 복귀만으로 목표에 도달 가능하면 PWM/Section 0 조기 종료로 환기 직후 과잉 난방을 억제합니다.
+- **진단 속성 · InfluxDB 이력 학습 · 번역 동기화 (`sensor.py`, `influxdb_bootstrap.py`, `strings.json`, `translations/*.json`)**:
+  - `SmartPIDVentilationStateSensor`에 `vent_learn_phase`, `vent_learned_episodes`, `vent_rebound_ratio`, `vent_heat_min_per_c`, `last_vent_drop_c`, `last_vent_delta_io_c`, `last_expected_rebound_temp`, `recommended_vent_heat_min`, `remaining_vent_heat_min` 속성과 `get_diagnostics_data()["ventilation_learning"]` 출력을 추가했습니다.
+  - `bootstrap_from_influxdb` 서비스가 과거 환기 이력을 재생하여 `vent_episodes_learned`, `vent_rebound_ratio`, `vent_heat_min_per_c`를 사전 학습·반환하도록 연동하고 `strings.json`·`ko.json`·`en.json` 번역을 동기화했습니다.
+
+---
+
 ## [0.6.9] - 2026-12-15
 
 - 스위치 PWM 모드 실시간 학습의 제어 입력(`u_effort`)을 실제 스위치 ON/OFF 기준(`1.0`/`0.0`)으로 통일해 InfluxDB 이력 학습과 일치시켰습니다.

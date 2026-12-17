@@ -17,16 +17,19 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import homeassistant.util.dt as dt_util
 
 from .const import (
+    DEFAULT_COAST_WINDOW_FAST_AIR_MIN,
     DEFAULT_INFLUXDB_DATABASE,
     DEFAULT_INFLUXDB_DAYS,
     DEFAULT_INFLUXDB_DEVICE_FIELD,
     DEFAULT_INFLUXDB_URL,
+    DEFAULT_VENT_COOLDOWN_MIN,
     INFLUXDB_CHUNK_DAYS,
     INFLUXDB_MAX_SENSOR_GAP_MIN,
     MAX_INFLUXDB_DAYS,
     VENT_LOGIC_ANY,
     VENT_MODE_DISABLED,
     VENT_MODE_SENSORS,
+    is_heating_type,
 )
 from .learner import CyclePhase, INERTIA_CUSTOM, INERTIA_HIGH_INERTIA
 from .psychrometrics import rh_to_ah
@@ -415,6 +418,10 @@ class _ReplayLoopState:
     skipped_out_of_range_minutes: int = 0
     rls_updates: int = 0
     global_min: int = 0
+    vent_learner: Any = None
+    is_heating_controller: bool = False
+    vent_cooldown_min: int = DEFAULT_VENT_COOLDOWN_MIN
+    max_coast_window_min: float = DEFAULT_COAST_WINDOW_FAST_AIR_MIN
 
     def reset_rls_block(self) -> None:
         self.block_minutes = 0
@@ -551,6 +558,8 @@ def _replay_chunk_sync(
                 or state.coasting.emitter_charge != 0.0
             ):
                 state.coasting.abort_cycle_to_idle()
+            if state.vent_learner is not None:
+                state.vent_learner.abort_to_idle()
             state.reset_rls_block()
             state.global_min += 1
             continue
@@ -629,6 +638,29 @@ def _replay_chunk_sync(
                 if ok:
                     state.rls_updates += 1
             state.reset_rls_block()
+
+        if (
+            state.vent_learner is not None
+            and state.is_heating_controller
+            and not state.is_humidity
+        ):
+            rls_rate = float(state.rls.theta[0]) if getattr(state.rls, "sample_count", 0) > 0 else None
+            rls_loss = float(state.rls.theta[1]) if getattr(state.rls, "sample_count", 0) > 0 else None
+            state.vent_learner.step(
+                vent_state=vent_status.state,
+                indoor_temp=val_in,
+                outdoor_temp=val_out,
+                target_temp=None,
+                is_heating_mode=bool(state.cur_dev_heating),
+                is_heating_active=bool(state.cur_dev_active and state.cur_dev_heating),
+                u_effort=u_effort if (state.cur_dev_active and state.cur_dev_heating) else 0.0,
+                dt_min=1.0,
+                cooldown_min=state.vent_cooldown_min,
+                max_coast_window_min=state.max_coast_window_min,
+                rls_rate=rls_rate,
+                rls_loss=rls_loss,
+                now_ts=cur_dt.timestamp(),
+            )
 
         state.global_min += 1
 
@@ -1317,10 +1349,13 @@ async def _async_bootstrap_from_influxdb_inner(
     rls = snapshot.hum_rls if is_humidity else snapshot.temp_rls
     coasting = snapshot.coasting
     safety = snapshot.safety
+    vent_learner = snapshot.vent_learner
+    is_heating_ctrl = is_heating_type(runtime.thermostat_type) and not is_humidity
 
     init_accepted = coasting.accepted_count
     init_rejected = dict(coasting.rejected_counts)
     init_rls_rejected = rls.rejected_outliers
+    init_vent_episodes = vent_learner.total_learned_episodes
 
     vent_guard = VentilationGuard(
         mode=vent_mode if vent_specs else VENT_MODE_DISABLED,
@@ -1364,6 +1399,10 @@ async def _async_bootstrap_from_influxdb_inner(
         vent_specs_keys=tuple(vent_specs.keys()),
         cur_vent_states={veid: "off" for veid in vent_specs},
         cur_dev_heating=is_heating_default,
+        vent_learner=vent_learner if (is_heating_ctrl and bool(vent_specs)) else None,
+        is_heating_controller=is_heating_ctrl,
+        vent_cooldown_min=vent_guard.cooldown_min,
+        max_coast_window_min=coast_win,
     )
 
     # 3. Sequential 30-day chunked querying & 1-minute executor replay
@@ -1485,6 +1524,9 @@ async def _async_bootstrap_from_influxdb_inner(
             if existing_coasting.inertia_profile in (INERTIA_HIGH_INERTIA, INERTIA_CUSTOM)
             else round(existing_coasting.tau_coast, 4)
         )
+        vent_episodes_learned = 0
+        vent_rebound_ratio = existing_snap.vent_learner.rebound_ratio
+        vent_heat_min_per_c = existing_snap.vent_learner.vent_heat_min_per_c
     else:
         recommended = runtime.tuner.compute(
             rls,
@@ -1520,6 +1562,11 @@ async def _async_bootstrap_from_influxdb_inner(
             if coasting.inertia_profile in (INERTIA_HIGH_INERTIA, INERTIA_CUSTOM)
             else round(coasting.tau_coast, 4)
         )
+        vent_episodes_learned = max(
+            0, vent_learner.total_learned_episodes - init_vent_episodes
+        )
+        vent_rebound_ratio = vent_learner.rebound_ratio
+        vent_heat_min_per_c = vent_learner.vent_heat_min_per_c
 
     discovered_states: dict[str, Any] = {
         "device": {
@@ -1559,5 +1606,12 @@ async def _async_bootstrap_from_influxdb_inner(
         "recommended_ki": round(recommended.ki, 4),
         "recommended_ke": round(recommended.ke, 4),
         "confidence_tier": stage.value,
+        "vent_episodes_learned": vent_episodes_learned,
+        "vent_rebound_ratio": (
+            round(vent_rebound_ratio, 4) if vent_rebound_ratio is not None else None
+        ),
+        "vent_heat_min_per_c": (
+            round(vent_heat_min_per_c, 3) if vent_heat_min_per_c is not None else None
+        ),
         "warnings": warnings,
     }

@@ -55,6 +55,7 @@ from .const import (
     CONF_VENT_DEBOUNCE_SEC,
     CONF_VENT_LOGIC,
     CONF_VENT_MODE,
+    CONF_VENT_RECOVERY_CONTROL,
     CONF_VENT_SENSORS,
     CONF_VENT_SWITCH,
     DEFAULT_COAST_WINDOW_FAST_AIR_MIN,
@@ -84,6 +85,7 @@ from .const import (
     DEFAULT_VENT_DEBOUNCE_SEC,
     DEFAULT_VENT_LOGIC,
     DEFAULT_VENT_MODE,
+    DEFAULT_VENT_RECOVERY_CONTROL,
     DOMAIN,
     THERMOSTAT_TYPE_HEAT_COOL,
     THERMOSTAT_TYPE_HEATER,
@@ -113,6 +115,7 @@ from .config_utils import (
 )
 from .psychrometrics import ah_to_rh, rh_to_ah
 from .storage import LearningStateSnapshot, ModelStore
+from .vent_learner import VentLearnPhase
 from .ventilation import VentState, VentStatus
 
 _LOGGER = logging.getLogger(__name__)
@@ -193,6 +196,21 @@ class SmartPIDRuntime:
         self.predictive_on_enabled: bool = bool(
             self._get_setting(CONF_PREDICTIVE_ON_ENABLED, DEFAULT_PREDICTIVE_ON_ENABLED)
         )
+        self.vent_recovery_control_enabled: bool = bool(
+            self._get_setting(CONF_VENT_RECOVERY_CONTROL, DEFAULT_VENT_RECOVERY_CONTROL)
+        )
+        raw_vent_cooldown = self._get_setting(CONF_VENT_COOLDOWN_MIN, DEFAULT_VENT_COOLDOWN_MIN)
+        if isinstance(raw_vent_cooldown, Mapping):
+            self.vent_cooldown_min: int = max(
+                0, duration_to_seconds(raw_vent_cooldown, DEFAULT_VENT_COOLDOWN_MIN * 60) // 60
+            )
+        elif raw_vent_cooldown in (None, ""):
+            self.vent_cooldown_min = DEFAULT_VENT_COOLDOWN_MIN
+        else:
+            try:
+                self.vent_cooldown_min = max(0, int(float(raw_vent_cooldown)))
+            except (ValueError, TypeError):
+                self.vent_cooldown_min = DEFAULT_VENT_COOLDOWN_MIN
         self.aux_temp_sensor: str | None = self._get_setting(CONF_AUX_TEMP_SENSOR, None) or None
         self.thermostat_type: str = str(self._get_setting(CONF_THERMOSTAT_TYPE, DEFAULT_THERMOSTAT_TYPE))
         self.is_humidity: bool = is_humidity_type(self.thermostat_type)
@@ -234,7 +252,7 @@ class SmartPIDRuntime:
         self._obs_target: float | None = None
         self._obs_u_effort: float = 0.0
         self._obs_is_active: bool = False
-        self._obs_is_heating: bool = False
+        self._obs_is_heating: bool = self.thermostat_type == THERMOSTAT_TYPE_HEATER
         self._obs_vent_status: VentStatus = VentStatus(VentState.NORMAL, False, False, 0, False)
         self._obs_manual_override: bool = False
         self._obs_device_unavailable: bool = False
@@ -600,6 +618,12 @@ class SmartPIDRuntime:
 
         if val_in is None:
             self._reset_rls_block()
+            if (
+                is_heating_type(self.thermostat_type)
+                and not self.is_humidity
+                and self.snapshot.vent_learner.phase != VentLearnPhase.IDLE
+            ):
+                self.snapshot.vent_learner.abort_to_idle("sensor_unavailable")
             return False
 
         if (
@@ -688,6 +712,36 @@ class SmartPIDRuntime:
 
         # Feed real-world completed cycle error (MAE) & overshoot into TuningSafetyManager
         self._process_completed_coasting_cycle()
+
+        # 1b. Step VentilationThermalLearner independently of should_block_learning (heating only)
+        if is_heating_type(self.thermostat_type) and not self.is_humidity:
+            _, coast_win_min, _ = self._resolve_coasting_settings()
+            rls_curr = self._active_rls()
+            rls_rate = float(rls_curr.theta[0]) if rls_curr.sample_count > 0 else None
+            rls_loss = float(rls_curr.theta[1]) if rls_curr.sample_count > 0 else None
+            vent_finished = self.snapshot.vent_learner.step(
+                vent_state=self._obs_vent_status.state,
+                indoor_temp=val_in,
+                outdoor_temp=outdoor_for_cycle,
+                target_temp=target_for_cycle,
+                is_heating_mode=bool(self._obs_is_heating),
+                is_heating_active=bool(self._obs_is_active and self._obs_is_heating),
+                u_effort=float(self._obs_u_effort) if (self._obs_is_active and self._obs_is_heating) else 0.0,
+                dt_min=1.0,
+                cooldown_min=self.vent_cooldown_min,
+                max_coast_window_min=coast_win_min,
+                manual_override=self._obs_manual_override,
+                device_unavailable=self._obs_device_unavailable,
+                solar_rising_active=solar_rising,
+                rls_rate=rls_rate,
+                rls_loss=rls_loss,
+                coast_pred=self.get_predicted_coast(),
+                now_ts=now_ts,
+            )
+            if vent_finished:
+                self._snapshot_generation += 1
+                self._dirty = True
+                self.store.async_delay_save(self.snapshot.to_dict, delay=600)
 
         # 2. Accumulate 5-minute block for HuberRLS
         if blocked:
@@ -921,6 +975,46 @@ class SmartPIDRuntime:
             return 0.0
         return self.snapshot.coasting.predict_preheat_drop(self._obs_outdoor)
 
+    async def async_set_vent_recovery_control_enabled(self, enabled: bool) -> None:
+        """Toggle post-ventilation recovery heating cap live without full config entry reload."""
+        val = bool(enabled)
+        if val == self.vent_recovery_control_enabled:
+            return
+        self.vent_recovery_control_enabled = val
+        new_options = dict(self.entry.options)
+        new_options[CONF_VENT_RECOVERY_CONTROL] = val
+        al_sec = new_options.get("adaptive_learning")
+        if isinstance(al_sec, Mapping):
+            new_options["adaptive_learning"] = {**al_sec, CONF_VENT_RECOVERY_CONTROL: val}
+        self.hass.config_entries.async_update_entry(self.entry, options=new_options)
+        self._notify_subscribers()
+
+    def get_vent_recovery_plan(self) -> dict[str, Any] | None:
+        """Return active post-ventilation heating plan with remaining time, or None."""
+        if not is_heating_type(self.thermostat_type) or self.is_humidity:
+            return None
+        return self.snapshot.vent_learner.get_active_recovery_plan()
+
+    def should_cap_vent_recovery_heating(self) -> bool:
+        """Return True when post-ventilation heating budget is satisfied and auto cap is enabled."""
+        if (
+            not is_heating_type(self.thermostat_type)
+            or self.is_humidity
+            or self.tuning_mode != TUNING_MODE_AUTO
+            or not self.vent_recovery_control_enabled
+        ):
+            return False
+        vl = self.snapshot.vent_learner
+        if vl.total_learned_episodes < 3:
+            return False
+        plan = vl.get_active_recovery_plan()
+        if plan is None:
+            return False
+        return (
+            float(plan.get("net_deficit_c", 0.0)) <= 0.0
+            or float(plan.get("remaining_heat_min", 0.0)) <= 0.0
+        )
+
     def record_cycle_performance(self, cycle_mae: float, cycle_overshoot: float) -> bool:
         """Evaluate post-apply performance; returns True if auto-rollback occurred."""
         rolled_back = self.snapshot.safety.record_post_apply_cycle(
@@ -1045,6 +1139,7 @@ class SmartPIDRuntime:
                 "sunrise_saving_start": self.sunrise_saving_start.strftime("%H:%M:%S"),
                 "sunrise_saving_end": self.sunrise_saving_end.strftime("%H:%M:%S"),
                 "predictive_on_enabled": self.predictive_on_enabled,
+                "vent_recovery_control_enabled": self.vent_recovery_control_enabled,
                 "aux_temp_sensor": self.aux_temp_sensor,
                 "coupled_dehumidifier": self.coupled_dehumidifier,
                 "coupled_ac": self.coupled_ac,
@@ -1081,6 +1176,10 @@ class SmartPIDRuntime:
             "fallback_reason": self.fallback_reason,
             "mean_absolute_error": self.snapshot.safety.mean_absolute_error,
             "last_signed_coast_error": self.snapshot.safety.last_signed_coast_error,
+            "ventilation_learning": {
+                **self.snapshot.vent_learner.to_dict(),
+                "active_recovery_plan": self.get_vent_recovery_plan(),
+            },
             "snapshot": self.snapshot.to_dict(),
         }
 
