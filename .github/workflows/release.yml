@@ -19,7 +19,6 @@ jobs:
     uses: ./.github/workflows/validate.yml
     with:
       ref: ${{ github.event.inputs.tag || github.ref_name }}
-      skip_hacs: true
 
   release:
     name: Create GitHub Release

@@ -7,6 +7,18 @@
 
 ---
 
+## [0.7.2] - 2026-12-17
+
+### Added & Improved
+- **MIT 라이선스 및 로컬 브랜드 아이콘 추가 (`LICENSE`, `brand/icon.png`, `brand/icon@2x.png`)**:
+  - 저장소 루트에 MIT `LICENSE` 파일을 추가하고 GitHub 저장소 토픽을 설정했습니다.
+  - Home Assistant 로컬 브랜드 규격(`256×256`, `512×512`)에 맞는 `brand/icon.png`, `brand/icon@2x.png` 아이콘을 추가했습니다.
+- **매니페스트 카테고리 및 전체 HACS CI 검증 복원 (`manifest.json`, `.github/workflows/*.yml`)**:
+  - `manifest.json`에 `"categories": ["climate"]`를 추가했습니다.
+  - `validate.yml`·`release.yml`에서 임시 `skip_hacs` 예외를 제거해 브랜치 푸시와 릴리스 모두 HACS 전체 검증(`10/10`)·`hassfest`·`pytest`를 통과하도록 복원했습니다.
+
+---
+
 ## [0.7.1] - 2026-12-17
 
 ### Fixed

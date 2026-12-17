@@ -2,11 +2,12 @@
   "domain": "smart_pid_airconditioner",
   "name": "Smart PID Air Conditioner",
   "after_dependencies": ["recorder"],
+  "categories": ["climate"],
   "codeowners": ["@myrayearth"],
   "config_flow": true,
   "documentation": "https://github.com/myrayearth/Smart_Pid_Airconditioner",
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/myrayearth/Smart_Pid_Airconditioner/issues",
-  "version": "0.7.1"
+  "version": "0.7.2"
 }
