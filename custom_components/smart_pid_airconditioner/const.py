@@ -15,7 +15,7 @@ PLATFORMS = [
     Platform.BUTTON,
     Platform.SELECT,
     Platform.SWITCH,
-    Platform.TIME,
+    Platform.NUMBER,
 ]
 
 # Config & Option Keys - Step 1: Base settings
@@ -384,12 +384,15 @@ CONF_DYNAMIC_MIN_OFF_MULTIPLIER = "dynamic_min_off_multiplier"
 DEFAULT_DYNAMIC_MIN_OFF_MULTIPLIER = 0.0
 
 CONF_SUNRISE_SAVING_ENABLED = "sunrise_saving_enabled"
-CONF_SUNRISE_SAVING_START = "sunrise_saving_start"
-CONF_SUNRISE_SAVING_END = "sunrise_saving_end"
+CONF_SUNRISE_START_OFFSET_MIN = "sunrise_saving_start_offset_min"
+CONF_SUNRISE_END_OFFSET_MIN = "sunrise_saving_end_offset_min"
 
 DEFAULT_SUNRISE_SAVING_ENABLED = False
-DEFAULT_SUNRISE_SAVING_START = "06:00:00"
-DEFAULT_SUNRISE_SAVING_END = "10:00:00"
+DEFAULT_SUNRISE_START_OFFSET_MIN = 60
+DEFAULT_SUNRISE_END_OFFSET_MIN = -60
+MIN_SUNRISE_OFFSET_MIN = -180
+MAX_SUNRISE_OFFSET_MIN = 180
+STEP_SUNRISE_OFFSET_MIN = 5
 
 # Stage 8: Measured Dead Time & Predictive ON
 CONF_PREDICTIVE_ON_ENABLED = "predictive_on_enabled"

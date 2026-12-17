@@ -46,10 +46,15 @@ class SmartPIDSunriseSavingSwitch(SmartPIDRuntimeEntityMixin, SwitchEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        window = self._runtime.get_sunrise_saving_window()
         return {
-            "sunrise_saving_active": self._runtime.is_sunrise_saving_active(),
-            "start_time": self._runtime.sunrise_saving_start.strftime("%H:%M:%S"),
-            "end_time": self._runtime.sunrise_saving_end.strftime("%H:%M:%S"),
+            "sunrise_saving_active": window["active"],
+            "start_offset_min": self._runtime.sunrise_start_offset_min,
+            "end_offset_min": self._runtime.sunrise_end_offset_min,
+            **{
+                key: window[key][11:16] if window[key] else None
+                for key in ("today_sunrise", "today_sunset", "effective_start", "effective_end")
+            },
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:

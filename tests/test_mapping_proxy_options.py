@@ -49,10 +49,10 @@ from custom_components.smart_pid_airconditioner.switch import (
     SmartPIDSunriseSavingSwitch,
     async_setup_entry as async_setup_switch,
 )
-from custom_components.smart_pid_airconditioner.time import (
-    SmartPIDSunriseSavingEndTime,
-    SmartPIDSunriseSavingStartTime,
-    async_setup_entry as async_setup_time,
+from custom_components.smart_pid_airconditioner.number import (
+    SmartPIDSunriseEndOffsetNumber,
+    SmartPIDSunriseStartOffsetNumber,
+    async_setup_entry as async_setup_number,
 )
 from homeassistant.config_entries import ConfigEntry
 
@@ -134,11 +134,17 @@ async def test_heater_sunrise_entities_load_with_mapping_proxy_entry(hass) -> No
     switches: list = []
     times: list = []
     await async_setup_switch(hass, entry, lambda ents, _=False: switches.extend(ents))
-    await async_setup_time(hass, entry, lambda ents, _=False: times.extend(ents))
+    await async_setup_number(hass, entry, lambda ents, _=False: times.extend(ents))
 
     assert any(isinstance(s, SmartPIDSunriseSavingSwitch) for s in switches)
-    assert any(isinstance(t, SmartPIDSunriseSavingStartTime) for t in times)
-    assert any(isinstance(t, SmartPIDSunriseSavingEndTime) for t in times)
+    assert any(isinstance(t, SmartPIDSunriseStartOffsetNumber) for t in times)
+    assert any(isinstance(t, SmartPIDSunriseEndOffsetNumber) for t in times)
+    await times[0].async_set_native_value(35)
+    await times[1].async_set_native_value(-85)
+    assert await async_unload_entry(hass, entry)
+    assert await async_setup_entry(hass, entry)
+    assert entry.runtime_data.sunrise_start_offset_min == 35
+    assert entry.runtime_data.sunrise_end_offset_min == -85
     await async_unload_entry(hass, entry)
 
 

@@ -1187,7 +1187,30 @@
     },
     "switch": {
       "sunrise_saving": {
-        "name": "Sunrise Saving Mode"
+        "name": "Sunrise Saving Mode",
+        "state_attributes": {
+          "sunrise_saving_active": {
+            "name": "Sunrise Saving Active"
+          },
+          "start_offset_min": {
+            "name": "Start Offset"
+          },
+          "end_offset_min": {
+            "name": "End Offset"
+          },
+          "today_sunrise": {
+            "name": "Today’s Sunrise"
+          },
+          "today_sunset": {
+            "name": "Today’s Sunset"
+          },
+          "effective_start": {
+            "name": "Effective Start"
+          },
+          "effective_end": {
+            "name": "Effective End"
+          }
+        }
       },
       "predictive_on": {
         "name": "Predictive ON",
@@ -1215,12 +1238,12 @@
         }
       }
     },
-    "time": {
-      "sunrise_saving_start": {
-        "name": "Sunrise Saving Start Time"
+    "number": {
+      "sunrise_saving_start_offset": {
+        "name": "Sunrise Saving Start Offset (from Sunrise)"
       },
-      "sunrise_saving_end": {
-        "name": "Sunrise Saving End Time"
+      "sunrise_saving_end_offset": {
+        "name": "Sunrise Saving End Offset (from Sunset)"
       }
     }
   },

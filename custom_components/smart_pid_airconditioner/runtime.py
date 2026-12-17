@@ -5,20 +5,23 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 import contextlib
-from datetime import datetime, time as dt_time, timedelta
+from datetime import datetime, timedelta
 import logging
 import math
 import time
 from typing import Any, Callable
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN, SUN_EVENT_SUNRISE, SUN_EVENT_SUNSET
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.sun import get_astral_event_date
 import homeassistant.util.dt as dt_util
 
 from .const import (
+    MIN_SUNRISE_OFFSET_MIN,
+    MAX_SUNRISE_OFFSET_MIN,
     CONF_AUX_TEMP_SENSOR,
     CONF_CONTROL_MODE,
     CONF_COUPLED_AC,
@@ -41,8 +44,8 @@ from .const import (
     CONF_SENSOR_STALE_TIMEOUT_MIN,
     CONF_SOLAR_GUARD,
     CONF_SUNRISE_SAVING_ENABLED,
-    CONF_SUNRISE_SAVING_END,
-    CONF_SUNRISE_SAVING_START,
+    CONF_SUNRISE_END_OFFSET_MIN,
+    CONF_SUNRISE_START_OFFSET_MIN,
     CONF_TARGET_CLIMATE,
     CONF_TARGET_DEVICE,
     CONF_TARGET_DEVICE_COOL,
@@ -77,8 +80,8 @@ from .const import (
     DEFAULT_SENSOR_STALE_TIMEOUT_MIN,
     DEFAULT_SOLAR_GUARD,
     DEFAULT_SUNRISE_SAVING_ENABLED,
-    DEFAULT_SUNRISE_SAVING_END,
-    DEFAULT_SUNRISE_SAVING_START,
+    DEFAULT_SUNRISE_END_OFFSET_MIN,
+    DEFAULT_SUNRISE_START_OFFSET_MIN,
     DEFAULT_THERMOSTAT_TYPE,
     DEFAULT_TUNING_MODE,
     DEFAULT_VENT_COOLDOWN_MIN,
@@ -133,20 +136,12 @@ def _same_pid_gains(a: TuningParameters | None, b: TuningParameters | None) -> b
     )
 
 
-def _parse_time_value(value: Any, default: dt_time) -> dt_time:
-    """Parse HH:MM[:SS] string or datetime.time into datetime.time."""
-    if isinstance(value, dt_time):
-        return value
-    if isinstance(value, str):
-        parts = value.strip().split(":")
-        try:
-            if len(parts) == 2:
-                return dt_time(int(parts[0]), int(parts[1]), 0)
-            if len(parts) >= 3:
-                return dt_time(int(parts[0]), int(parts[1]), int(parts[2]))
-        except (ValueError, TypeError):
-            pass
-    return default
+def _offset_minutes(value: Any, default: int) -> int:
+    try:
+        minutes = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return max(MIN_SUNRISE_OFFSET_MIN, min(MAX_SUNRISE_OFFSET_MIN, minutes))
 
 
 class SmartPIDRuntime:
@@ -185,13 +180,11 @@ class SmartPIDRuntime:
         self.sunrise_saving_enabled: bool = bool(
             self._get_setting(CONF_SUNRISE_SAVING_ENABLED, DEFAULT_SUNRISE_SAVING_ENABLED)
         )
-        self.sunrise_saving_start: dt_time = _parse_time_value(
-            self._get_setting(CONF_SUNRISE_SAVING_START, DEFAULT_SUNRISE_SAVING_START),
-            dt_time(6, 0, 0),
+        self.sunrise_start_offset_min: int = _offset_minutes(
+            self._get_setting(CONF_SUNRISE_START_OFFSET_MIN), DEFAULT_SUNRISE_START_OFFSET_MIN
         )
-        self.sunrise_saving_end: dt_time = _parse_time_value(
-            self._get_setting(CONF_SUNRISE_SAVING_END, DEFAULT_SUNRISE_SAVING_END),
-            dt_time(10, 0, 0),
+        self.sunrise_end_offset_min: int = _offset_minutes(
+            self._get_setting(CONF_SUNRISE_END_OFFSET_MIN), DEFAULT_SUNRISE_END_OFFSET_MIN
         )
         self.predictive_on_enabled: bool = bool(
             self._get_setting(CONF_PREDICTIVE_ON_ENABLED, DEFAULT_PREDICTIVE_ON_ENABLED)
@@ -900,29 +893,67 @@ class SmartPIDRuntime:
         rh_after = ah_to_rh(temp_c, ah_after)
         return max(0.0, rh_val - rh_after)
 
+    def get_sunrise_saving_window(self, now: datetime | None = None) -> dict[str, Any]:
+        """Return today's solar schedule and the current window status."""
+        now = now or dt_util.utcnow()
+        today = dt_util.as_local(now).date()
+        sun = self.hass.states.get("sun.sun")
+        attrs = sun.attributes if sun is not None else {}
+        result: dict[str, Any] = {
+            "today_sunrise": None, "today_sunset": None,
+            "effective_start": None, "effective_end": None,
+            "active": False, "source": "sun_state_fallback",
+        }
+        has_window = False
+        for day in (0, -1, 1):
+            target = today + timedelta(days=day)
+            events = []
+            source = "astral"
+            for event, key in ((SUN_EVENT_SUNRISE, "next_rising"), (SUN_EVENT_SUNSET, "next_setting")):
+                value = get_astral_event_date(self.hass, event, target)
+                if value is not None:
+                    # Some HA versions select the event by UTC calendar date.
+                    date_delta = target - dt_util.as_local(value).date()
+                    if date_delta:
+                        value = get_astral_event_date(self.hass, event, target + date_delta)
+                        if value is not None and dt_util.as_local(value).date() != target:
+                            value = None
+                if value is None:
+                    raw = attrs.get(key)
+                    parsed = dt_util.parse_datetime(raw) if isinstance(raw, str) else None
+                    if parsed is not None and parsed.tzinfo is not None:
+                        local = dt_util.as_local(parsed)
+                        if local.date() in (today, today + timedelta(days=1)):
+                            value = local + timedelta(days=(target - local.date()).days)
+                            source = "sun_entity"
+                events.append(dt_util.as_utc(value) if value is not None else None)
+            rising, setting = events
+            start = rising + timedelta(minutes=self.sunrise_start_offset_min) if rising else None
+            end = setting + timedelta(minutes=self.sunrise_end_offset_min) if setting else None
+            if day == 0:
+                for key, value in zip(
+                    ("today_sunrise", "today_sunset", "effective_start", "effective_end"),
+                    (rising, setting, start, end),
+                ):
+                    result[key] = dt_util.as_local(value).isoformat() if value else None
+                result["source"] = source if rising or setting else "sun_state_fallback"
+            if start is not None and end is not None:
+                has_window = True
+                if start < end and start <= now < end:
+                    result["active"] = True
+                    result["source"] = source
+        if not has_window:
+            result["active"] = sun is not None and sun.state == "above_horizon"
+            result["source"] = "sun_state_fallback"
+        result["active"] = bool(
+            result["active"] and self.sunrise_saving_enabled and is_heating_type(self.thermostat_type)
+        )
+        return result
+
     def is_sunrise_saving_active(self, now: datetime | None = None) -> bool:
-        """Return True when sunrise saving is enabled and within schedule OR sun above horizon."""
-        if not is_heating_type(self.thermostat_type) or not self.sunrise_saving_enabled:
+        if not self.sunrise_saving_enabled or not is_heating_type(self.thermostat_type):
             return False
-
-        # Sun entity check (sun.sun == above_horizon)
-        st = self.hass.states.get("sun.sun")
-        if st is not None and str(st.state) == "above_horizon":
-            return True
-
-        # Time window check (supports midnight wrap, e.g. 22:00 -> 07:00)
-        ref_dt = now or dt_util.utcnow()
-        if hasattr(dt_util, "as_local"):
-            try:
-                ref_dt = dt_util.as_local(ref_dt)
-            except Exception:
-                pass
-        cur_t = ref_dt.time()
-        start_t = self.sunrise_saving_start
-        end_t = self.sunrise_saving_end
-        if start_t <= end_t:
-            return start_t <= cur_t <= end_t
-        return cur_t >= start_t or cur_t <= end_t
+        return self.get_sunrise_saving_window(now)["active"]
 
     async def async_set_sunrise_saving_enabled(self, enabled: bool) -> None:
         """Toggle sunrise saving live without full config entry reload."""
@@ -935,24 +966,24 @@ class SmartPIDRuntime:
         self.hass.config_entries.async_update_entry(self.entry, options=new_options)
         self._notify_subscribers()
 
-    async def async_set_sunrise_saving_start(self, value: dt_time) -> None:
-        """Update sunrise saving start time live without full config entry reload."""
-        if value == self.sunrise_saving_start:
+    async def async_set_sunrise_start_offset_min(self, minutes: int) -> None:
+        value = _offset_minutes(minutes, self.sunrise_start_offset_min)
+        if value == self.sunrise_start_offset_min:
             return
-        self.sunrise_saving_start = value
-        new_options = dict(self.entry.options)
-        new_options[CONF_SUNRISE_SAVING_START] = value.strftime("%H:%M:%S")
-        self.hass.config_entries.async_update_entry(self.entry, options=new_options)
+        self.hass.config_entries.async_update_entry(
+            self.entry, options={**self.entry.options, CONF_SUNRISE_START_OFFSET_MIN: value}
+        )
+        self.sunrise_start_offset_min = value
         self._notify_subscribers()
 
-    async def async_set_sunrise_saving_end(self, value: dt_time) -> None:
-        """Update sunrise saving end time live without full config entry reload."""
-        if value == self.sunrise_saving_end:
+    async def async_set_sunrise_end_offset_min(self, minutes: int) -> None:
+        value = _offset_minutes(minutes, self.sunrise_end_offset_min)
+        if value == self.sunrise_end_offset_min:
             return
-        self.sunrise_saving_end = value
-        new_options = dict(self.entry.options)
-        new_options[CONF_SUNRISE_SAVING_END] = value.strftime("%H:%M:%S")
-        self.hass.config_entries.async_update_entry(self.entry, options=new_options)
+        self.hass.config_entries.async_update_entry(
+            self.entry, options={**self.entry.options, CONF_SUNRISE_END_OFFSET_MIN: value}
+        )
+        self.sunrise_end_offset_min = value
         self._notify_subscribers()
 
     async def async_set_predictive_on_enabled(self, enabled: bool) -> None:
@@ -1136,8 +1167,9 @@ class SmartPIDRuntime:
                 "solar_guard_enabled": self.solar_guard_enabled,
                 "sunrise_saving_enabled": self.sunrise_saving_enabled,
                 "sunrise_saving_active": self.is_sunrise_saving_active(),
-                "sunrise_saving_start": self.sunrise_saving_start.strftime("%H:%M:%S"),
-                "sunrise_saving_end": self.sunrise_saving_end.strftime("%H:%M:%S"),
+                "sunrise_saving_start_offset_min": self.sunrise_start_offset_min,
+                "sunrise_saving_end_offset_min": self.sunrise_end_offset_min,
+                "sunrise_saving_window": self.get_sunrise_saving_window(),
                 "predictive_on_enabled": self.predictive_on_enabled,
                 "vent_recovery_control_enabled": self.vent_recovery_control_enabled,
                 "aux_temp_sensor": self.aux_temp_sensor,

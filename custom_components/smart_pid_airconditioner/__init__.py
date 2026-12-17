@@ -436,6 +436,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN][entry.entry_id] = runtime
         platforms_forwarded = True
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        registry = er.async_get(hass)
+        for suffix in ("sunrise_saving_start", "sunrise_saving_end"):
+            old_id = registry.async_get_entity_id("time", DOMAIN, f"{entry.entry_id}_{suffix}")
+            if old_id is not None:
+                registry.async_remove(old_id)
     except BaseException:
         try:
             if platforms_forwarded:

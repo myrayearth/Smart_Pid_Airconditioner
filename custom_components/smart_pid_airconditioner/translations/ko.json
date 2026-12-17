@@ -1187,7 +1187,30 @@
     },
     "switch": {
       "sunrise_saving": {
-        "name": "일출 절약 모드"
+        "name": "일출 절약 모드",
+        "state_attributes": {
+          "sunrise_saving_active": {
+            "name": "일출 절약 적용 중"
+          },
+          "start_offset_min": {
+            "name": "시작 오프셋"
+          },
+          "end_offset_min": {
+            "name": "종료 오프셋"
+          },
+          "today_sunrise": {
+            "name": "오늘 일출"
+          },
+          "today_sunset": {
+            "name": "오늘 일몰"
+          },
+          "effective_start": {
+            "name": "적용 시작"
+          },
+          "effective_end": {
+            "name": "적용 종료"
+          }
+        }
       },
       "predictive_on": {
         "name": "선행 가동 (Predictive ON)",
@@ -1215,12 +1238,12 @@
         }
       }
     },
-    "time": {
-      "sunrise_saving_start": {
-        "name": "일출 절약 시작 시각"
+    "number": {
+      "sunrise_saving_start_offset": {
+        "name": "일출 절약 시작 오프셋 (일출 기준)"
       },
-      "sunrise_saving_end": {
-        "name": "일출 절약 종료 시각"
+      "sunrise_saving_end_offset": {
+        "name": "일출 절약 종료 오프셋 (일몰 기준)"
       }
     }
   },

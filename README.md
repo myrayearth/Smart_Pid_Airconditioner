@@ -80,8 +80,8 @@ flowchart TD
   - **이상치 격리/재현 검증**: 과거 중앙값 대비 극단적 코스팅은 1회 발생 시 `inconsistent_coast_outlier`로 격리 보류하고 유사 패턴이 2회 재현될 때만 학습에 반영합니다.
   - **다중 오염 가드 & 정교화된 `solar_guard`**: 가동 `5분` 미만(`short_run`), 환기/수동 조작, `60초` 초과 기기 `unavailable`, 주간 난방 중 햇빛 유입(`solar_guard` 활성화 시 학습된 예상 정점 `+0.5°C` 초과 급등만 차단)이 개입된 사이클은 폐기하고 유효 사이클만 **EWMA($\alpha=0.25$)**로 갱신합니다.
 - **일출 절약 모드 (Sunrise Saving, 난방 전용 설정 엔티티)**:
-  - 난방(`heater`, `heat_cool`) 컨트롤러에 `EntityCategory.CONFIG` 스위치(`일출 절약 모드`, 기본 OFF) 및 시작/종료 시각(`time`) 엔티티를 제공합니다.
-  - 활성화 시 설정된 예약 구간(자정 넘김 지원) 또는 `sun.sun == above_horizon` 조건에서 목표온도 자체를 난방 상한으로 사용해 아침/주간 보일러 과열을 억제합니다.
+  - 난방(`heater`, `heat_cool`) 컨트롤러에 `EntityCategory.CONFIG` 스위치(`일출 절약 모드`, 기본 OFF) 및 일출·일몰 기준 오프셋(`number`) 엔티티를 제공합니다.
+  - 활성화 시 Home 위치의 일출 +60분부터 일몰 −60분까지를 기본 구간으로 사용합니다. 이 구간에서는 목표온도 자체를 난방 상한으로 사용해 아침/주간 보일러 과열을 억제합니다.
 
 ### 2. 5분 블록 `Huber-RLS` 온라인 열·수분 모델 추정
 `1분` 단위 관측치를 `5분` 블록으로 평균 내어 공간의 열·수분 동특성 방정식을 실시간 회귀 추정합니다.
@@ -230,7 +230,7 @@ custom_components/smart_pid_airconditioner/
 ├── services.yaml         # reset_learning 및 bootstrap_from_influxdb 서비스 스키마
 ├── storage.py            # ModelStore (10분 디바운싱 .storage 영구 저장 및 스냅샷 직렬화)
 ├── switch.py             # EntityCategory.CONFIG 일출 절약 모드 스위치 엔티티
-├── time.py               # EntityCategory.CONFIG 일출 절약 모드 시작/종료 시각 엔티티
+├── number.py             # EntityCategory.CONFIG 일출·일몰 오프셋 엔티티
 ├── ventilation.py        # 4상태 환기 감지기 (디바운스, 쿨다운, 센서 불능 유예)
 ├── manifest.json         # 통합구성요소 메타데이터
 ├── strings.json          # 기본 UI/엔티티 리소스 (한국어)

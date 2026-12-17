@@ -59,6 +59,10 @@ def _install_ha_stubs() -> None:
     dt_mod.set_utcnow = set_utcnow
     dt_mod.parse_datetime = parse_datetime
     dt_mod.UTC = timezone.utc
+    dt_mod.as_local = lambda value: value.astimezone(timezone.utc)
+    dt_mod.as_utc = lambda value: value.astimezone(timezone.utc)
+    sun_mod = _ensure_module("homeassistant.helpers.sun")
+    sun_mod.get_astral_event_date = lambda hass, event, date: None
 
     # --- homeassistant.const ---
     const_mod = _ensure_module("homeassistant.const")
@@ -70,7 +74,7 @@ def _install_ha_stubs() -> None:
         BUTTON = "button"
         SELECT = "select"
         SWITCH = "switch"
-        TIME = "time"
+        NUMBER = "number"
 
     class EntityCategory(str, Enum):
         CONFIG = "config"
@@ -81,6 +85,13 @@ def _install_ha_stubs() -> None:
         FAHRENHEIT = "°F"
 
     const_mod.Platform = Platform
+    const_mod.SUN_EVENT_SUNRISE = "sunrise"
+    const_mod.SUN_EVENT_SUNSET = "sunset"
+
+    class UnitOfTime(str, Enum):
+        MINUTES = "min"
+
+    const_mod.UnitOfTime = UnitOfTime
     const_mod.EntityCategory = EntityCategory
     const_mod.UnitOfTemperature = UnitOfTemperature
     const_mod.PERCENTAGE = "%"
@@ -623,10 +634,10 @@ def _install_ha_stubs() -> None:
 
     sw_mod.SwitchEntity = SwitchEntity
 
-    # --- homeassistant.components.time ---
-    tm_mod = _ensure_module("homeassistant.components.time")
+    # --- homeassistant.components.number ---
+    tm_mod = _ensure_module("homeassistant.components.number")
 
-    class TimeEntity:
+    class NumberEntity:
         hass: HomeAssistant
         _attr_entity_category: Any = None
         _attr_device_info: Any = None
@@ -656,7 +667,11 @@ def _install_ha_stubs() -> None:
         def async_write_ha_state(self) -> None:
             pass
 
-    tm_mod.TimeEntity = TimeEntity
+    class NumberMode(str, Enum):
+        BOX = "box"
+
+    tm_mod.NumberEntity = NumberEntity
+    tm_mod.NumberMode = NumberMode
 
     # --- homeassistant.components.select ---
     sel_ent_mod = _ensure_module("homeassistant.components.select")

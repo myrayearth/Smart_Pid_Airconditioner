@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, time as dt_time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -33,6 +33,7 @@ from custom_components.smart_pid_airconditioner.const import (
     CONF_TUNING_MODE,
     CONTROL_MODE_SWITCH_PWM,
     THERMOSTAT_TYPE_COOLER,
+    THERMOSTAT_TYPE_HEAT_COOL,
     THERMOSTAT_TYPE_HEATER,
     TUNING_MODE_AUTO,
 )
@@ -48,10 +49,10 @@ from custom_components.smart_pid_airconditioner.switch import (
     SmartPIDSunriseSavingSwitch,
     async_setup_entry as async_setup_switch,
 )
-from custom_components.smart_pid_airconditioner.time import (
-    SmartPIDSunriseSavingEndTime,
-    SmartPIDSunriseSavingStartTime,
-    async_setup_entry as async_setup_time,
+from custom_components.smart_pid_airconditioner.number import (
+    SmartPIDSunriseEndOffsetNumber,
+    SmartPIDSunriseStartOffsetNumber,
+    async_setup_entry as async_setup_number,
 )
 
 
@@ -244,8 +245,8 @@ async def test_outdoor_band_coast_correction_and_sensor_attributes(hass: HomeAss
 
 
 @pytest.mark.asyncio
-async def test_solar_guard_refined_and_sunrise_saving_mode(hass: HomeAssistant) -> None:
-    """Refined solar_guard respects learned expected_peak+0.5; Sunrise Saving handles midnight-wrap & sun.sun."""
+async def test_solar_guard_refined_and_sunrise_saving_mode(hass: HomeAssistant, monkeypatch) -> None:
+    """Refined solar_guard respects learned expected_peak+0.5; Sunrise Saving respects offsets and solar event bounds."""
     # 1. Refined solar_guard: learned prediction 1.0°C allows +1.2°C afterglow, rejects +1.6°C surge
     learner = DynamicCoastingLearner(
         inertia_profile=INERTIA_HIGH_INERTIA,
@@ -296,18 +297,30 @@ async def test_solar_guard_refined_and_sunrise_saving_mode(hass: HomeAssistant) 
     cooler_entry.runtime_data = SmartPIDRuntime(hass, cooler_entry)
     added_cooler: list = []
     await async_setup_switch(hass, cooler_entry, lambda ents, _: added_cooler.extend(ents))
-    await async_setup_time(hass, cooler_entry, lambda ents, _: added_cooler.extend(ents))
+    await async_setup_number(hass, cooler_entry, lambda ents, _: added_cooler.extend(ents))
     assert not any(
         isinstance(
             e,
             (
                 SmartPIDSunriseSavingSwitch,
-                SmartPIDSunriseSavingStartTime,
-                SmartPIDSunriseSavingEndTime,
+                SmartPIDSunriseStartOffsetNumber,
+                SmartPIDSunriseEndOffsetNumber,
             ),
         )
         for e in added_cooler
     )
+
+    heat_cool_entry = ConfigEntry(
+        entry_id="stage7_heat_cool",
+        title="Heat/Cool",
+        data={CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_HEAT_COOL},
+    )
+    heat_cool_entry.runtime_data = SmartPIDRuntime(hass, heat_cool_entry)
+    added_heat_cool = []
+    await async_setup_number(hass, heat_cool_entry, lambda ents, _: added_heat_cool.extend(ents))
+    assert [type(entity) for entity in added_heat_cool] == [
+        SmartPIDSunriseStartOffsetNumber, SmartPIDSunriseEndOffsetNumber
+    ]
 
     heater_entry = ConfigEntry(
         entry_id="stage7_heater",
@@ -327,12 +340,12 @@ async def test_solar_guard_refined_and_sunrise_saving_mode(hass: HomeAssistant) 
     sw_list: list = []
     tm_list: list = []
     await async_setup_switch(hass, heater_entry, lambda ents, _: sw_list.extend(ents))
-    await async_setup_time(hass, heater_entry, lambda ents, _: tm_list.extend(ents))
+    await async_setup_number(hass, heater_entry, lambda ents, _: tm_list.extend(ents))
     sunrise_switches = [e for e in sw_list if isinstance(e, SmartPIDSunriseSavingSwitch)]
     assert len(sunrise_switches) == 1
     assert len(tm_list) == 2
-    assert isinstance(tm_list[0], SmartPIDSunriseSavingStartTime)
-    assert isinstance(tm_list[1], SmartPIDSunriseSavingEndTime)
+    assert isinstance(tm_list[0], SmartPIDSunriseStartOffsetNumber)
+    assert isinstance(tm_list[1], SmartPIDSunriseEndOffsetNumber)
 
     sw = sunrise_switches[0]
     t_start = tm_list[0]
@@ -342,22 +355,74 @@ async def test_solar_guard_refined_and_sunrise_saving_mode(hass: HomeAssistant) 
     assert sw.is_on is False
     assert rt.is_sunrise_saving_active() is False
 
-    # Turn ON & test midnight-wrap schedule (22:00 -> 07:00) with sun below_horizon
-    hass.states.async_set("sun.sun", "below_horizon")
+    assert t_start.native_value == 60
+    assert t_end.native_value == -60
+    hass.states.async_set("sun.sun", "above_horizon", {
+        "next_rising": "2026-01-02T07:30:00+00:00",
+        "next_setting": "2026-01-01T17:30:00+00:00",
+    })
     await sw.async_turn_on()
-    await t_start.async_set_value(dt_time(22, 0, 0))
-    await t_end.async_set_value(dt_time(7, 0, 0))
+    await t_start.async_set_native_value(30)
 
-    assert rt.is_sunrise_saving_active(now=datetime(2026, 1, 1, 23, 30, tzinfo=timezone.utc)) is True
-    assert rt.is_sunrise_saving_active(now=datetime(2026, 1, 1, 6, 30, tzinfo=timezone.utc)) is True
-    assert rt.is_sunrise_saving_active(now=datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)) is False
+    def check(hour, minute, expected):
+        now = datetime(2026, 1, 1, hour, minute, tzinfo=timezone.utc)
+        assert rt.is_sunrise_saving_active(now) is expected
+        return rt.get_sunrise_saving_window(now)
 
-    # sun.sun == above_horizon activates Sunrise Saving even outside time window
-    hass.states.async_set("sun.sun", "above_horizon")
-    assert rt.is_sunrise_saving_active(now=datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)) is True
+    check(7, 45, False)
+    assert check(8, 0, True)["source"] == "sun_entity"
+    assert check(11, 0, True)["today_sunrise"] == "2026-01-01T07:30:00+00:00"
+    check(16, 29, True)
+    check(16, 30, False)
+    await t_start.async_set_native_value(-30)
+    await t_end.async_set_native_value(30)
+    check(7, 0, True)
+    check(17, 59, True)
+    check(18, 0, False)
 
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.smart_pid_airconditioner import runtime as runtime_module
+
+    def astral_event(_hass, event, day):
+        hour = 1 if event == "sunrise" else 23
+        return datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc)
+
+    monkeypatch.setattr(runtime_module, "get_astral_event_date", astral_event)
+    await t_start.async_set_native_value(-120)
+    await t_end.async_set_native_value(120)
+    assert check(0, 30, True)["source"] == "astral"
+    check(23, 30, True)
+    # Invert every day's window and keep the sun above the horizon.
+    monkeypatch.setattr(runtime_module, "get_astral_event_date", lambda _hass, event, day:
+        datetime(day.year, day.month, day.day, 8 if event == "sunrise" else 12, tzinfo=timezone.utc))
+    await t_start.async_set_native_value(180)
+    await t_end.async_set_native_value(-180)
+    check(11, 0, False)
+
+    from zoneinfo import ZoneInfo
+
+    home_tz = ZoneInfo("Asia/Seoul")
+    with monkeypatch.context() as patch:
+        patch.setattr(runtime_module.dt_util, "as_local", lambda value: value.astimezone(home_tz))
+        patch.setattr(runtime_module, "get_astral_event_date", lambda _hass, event, day:
+            datetime(day.year, day.month, day.day, 22 if event == "sunrise" else 8, tzinfo=timezone.utc))
+        await t_start.async_set_native_value(60)
+        await t_end.async_set_native_value(-60)
+        window = rt.get_sunrise_saving_window(datetime(2026, 1, 1, 8, tzinfo=home_tz))
+        assert window["today_sunrise"] == "2026-01-01T07:00:00+09:00"
+        assert window["effective_end"] == "2026-01-01T16:00:00+09:00"
+        assert window["active"] is True
+
+    registry = er.async_get(hass)
+    for suffix in ("sunrise_saving_start", "sunrise_saving_end"):
+        registry.async_register(
+            f"time.{suffix}", heater_entry.entry_id, platform="time",
+            unique_id=f"{heater_entry.entry_id}_{suffix}",
+        )
     # Full entry setup & unload sanity check with new platforms
     hass.states.async_set("switch.boiler_s7", "off")
     hass.states.async_set("sensor.temp_s7", "21.0")
     assert await async_setup_entry(hass, heater_entry) is True
+    assert registry.async_get("time.sunrise_saving_start") is None
+    assert registry.async_get("time.sunrise_saving_end") is None
     assert await async_unload_entry(hass, heater_entry) is True
