@@ -993,3 +993,20 @@ async def test_influxdb_bootstrap_vent_learning_and_legacy_snapshot_and_translat
             "vent_heat_min_per_c",
             "learned_episodes",
         }
+
+
+@pytest.mark.parametrize(("episodes", "confidence"), [(0, 0.0), (1, 33.3), (2, 66.7), (3, 100.0), (5, 100.0)])
+def test_ventilation_learning_diagnostics(hass, episodes, confidence):
+    from homeassistant.config_entries import ConfigEntry
+    from custom_components.smart_pid_airconditioner.runtime import SmartPIDRuntime
+    from custom_components.smart_pid_airconditioner.sensor import (
+        SmartPIDVentilationConfidenceSensor,
+        SmartPIDVentilationEpisodesSensor,
+    )
+
+    entry = ConfigEntry(entry_id="vent_diagnostics", title="Ventilation", data={})
+    runtime = SmartPIDRuntime(hass, entry)
+    runtime.snapshot.vent_learner.passive_rebound_count = episodes
+
+    assert SmartPIDVentilationEpisodesSensor(entry, runtime).native_value == episodes
+    assert SmartPIDVentilationConfidenceSensor(entry, runtime).native_value == confidence

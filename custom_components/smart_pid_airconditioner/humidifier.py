@@ -1530,7 +1530,7 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
                         is_heating=is_heating,
                         kp=eff_kp,
                         ki=eff_ki,
-                        kd=self._kd,
+                        kd=self._runtime.get_effective_kd(self._kd) if self._runtime else self._kd,
                         ke=eff_ke,
                         max_i=self._max_i,
                         dt=dt,

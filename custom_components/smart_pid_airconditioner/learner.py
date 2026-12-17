@@ -1422,9 +1422,12 @@ class TuningParameters:
     learned_loss: float = 0.0
     dead_time_min: float = 2.0
 
+    kd: float | None = None
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "kp": self.kp,
+            "kd": self.kd,
             "ki": self.ki,
             "ke": self.ke,
             "ti_min": self.ti_min,
@@ -1436,6 +1439,7 @@ class TuningParameters:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TuningParameters:
         return cls(
+            kd=float(data["kd"]) if data.get("kd") is not None else None,
             kp=float(data.get("kp", 20.0)),
             ki=float(data.get("ki", 0.5)),
             ke=float(data.get("ke", 0.6)),

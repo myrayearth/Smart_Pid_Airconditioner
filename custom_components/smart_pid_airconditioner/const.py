@@ -399,8 +399,10 @@ CONF_PREDICTIVE_ON_ENABLED = "predictive_on_enabled"
 DEFAULT_PREDICTIVE_ON_ENABLED = False
 
 # Stage 12: Ventilation Thermal Recovery Learning & Control
+CONF_AUTO_APPLY_PID = "auto_apply_pid"
 CONF_VENT_RECOVERY_CONTROL = "vent_recovery_control"
 DEFAULT_VENT_RECOVERY_CONTROL = False
+MIN_VENT_RECOVERY_EPISODES = 3
 
 # Stage 11: Absolute Overheat Safety Latch
 OVERHEAT_LATCH_TEMP_C = 35.0

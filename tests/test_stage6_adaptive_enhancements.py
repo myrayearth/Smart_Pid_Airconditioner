@@ -247,6 +247,7 @@ async def test_live_cycle_completion_updates_mae_and_triggers_auto_rollback(hass
             CONF_CONTROL_MODE: CONTROL_MODE_SWITCH_PWM,
             CONF_INERTIA_PROFILE: INERTIA_FAST_AIR,
             CONF_TUNING_MODE: TUNING_MODE_AUTO,
+            "auto_apply_pid": True,
             CONF_KP: 20.0,
             CONF_KI: 0.5,
             CONF_KE: 0.6,
@@ -557,3 +558,52 @@ async def test_device_unavailable_grace_period(hass) -> None:
     assert rt._obs_device_unavailable is True
     assert rt.snapshot.coasting.last_quality_reason == "device_unavailable"
     await async_unload_entry(hass, entry)
+
+
+@pytest.mark.asyncio
+async def test_pid_auto_apply_switch_persists_and_rolls_back_derivative(hass):
+    from dataclasses import replace
+
+    from custom_components.smart_pid_airconditioner.storage import LearningStateSnapshot
+    from custom_components.smart_pid_airconditioner.switch import SmartPIDAutoApplySwitch
+
+    entry = ConfigEntry(
+        entry_id="pid_switch",
+        title="PID switch",
+        data={CONF_TUNING_MODE: TUNING_MODE_AUTO, "kd": 20.0},
+    )
+    runtime = SmartPIDRuntime(hass, entry)
+    runtime._active_rls().sample_count = 25
+    runtime.snapshot.coasting.accepted_count = 10
+    runtime.recommended = replace(runtime.recommended, kp=30.0, kd=10.0)
+    switch = SmartPIDAutoApplySwitch(entry, runtime)
+
+    assert switch.is_on is False
+    assert runtime.get_effective_pid_params(20.0, 0.5, 0.6)[:3] == (20.0, 0.5, 0.6)
+    await switch.async_turn_on()
+    assert SmartPIDRuntime(hass, entry).auto_apply_pid is True
+    assert runtime.get_effective_pid_params(20.0, 0.5, 0.6)[0] == 30.0
+    assert runtime.get_effective_kd(20.0) == 10.0
+    restored = LearningStateSnapshot.from_dict(runtime.snapshot.to_dict())
+    assert restored.safety.applied_params.kd == 10.0
+    assert restored.safety.active_snapshot.params.kd == 20.0
+
+    runtime.recommended = replace(runtime.recommended, kp=40.0, kd=15.0)
+    assert runtime.get_effective_pid_params(20.0, 0.5, 0.6)[0] == 30.0
+    for _ in range(5):
+        runtime.record_cycle_performance(1.0, 1.0)
+    assert runtime.get_effective_pid_params(20.0, 0.5, 0.6)[0] == 20.0
+    assert runtime.get_effective_kd(20.0) == 20.0
+    await switch.async_turn_off()
+    assert runtime.snapshot.safety.applied_params is None
+    assert SmartPIDRuntime(hass, entry).auto_apply_pid is False
+
+
+def test_derivative_candidate_must_improve_learned_model():
+    from custom_components.smart_pid_airconditioner.learner import TuningParameters
+    from custom_components.smart_pid_airconditioner.pid_core import recommend_derivative_gain
+
+    candidate_model = TuningParameters(45, 0.05, 0.6, learned_rate=0.15, learned_loss=0.001)
+    fallback_model = TuningParameters(45, 0.05, 0.6, learned_rate=0.03, learned_loss=0.001)
+    assert recommend_derivative_gain(candidate_model, 100.0, 60, 20.0) == 50.0
+    assert recommend_derivative_gain(fallback_model, 100.0, 60, 20.0) is None

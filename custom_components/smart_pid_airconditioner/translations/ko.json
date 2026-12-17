@@ -947,9 +947,9 @@
     },
     "tuning_mode": {
       "options": {
-        "manual_pid": "수동 PID (기존 방식)",
-        "shadow_learn": "관찰 학습 (기존 제어 유지 + 백그라운드 학습)",
-        "adaptive_auto": "자가학습 자동 제어 (조기 종료 + 자동 보정)"
+        "manual_pid": "수동 PID 파라미터 제어",
+        "shadow_learn": "학습(수동 제어 + 백그라운드 학습)",
+        "adaptive_auto": "자동제어(학습 데이터 기반 자동보정)"
       }
     },
     "prediction_mode": {
@@ -1005,11 +1005,11 @@
     },
     "select": {
       "tuning_mode": {
-        "name": "자가학습 튜닝 모드",
+        "name": "자동제어 모드",
         "state": {
-          "manual_pid": "수동 PID (기존 방식)",
-          "shadow_learn": "관찰 학습 (기존 제어 유지 + 백그라운드 학습)",
-          "adaptive_auto": "자가학습 자동 제어 (조기 종료 + 자동 보정)"
+          "manual_pid": "수동 PID 파라미터 제어",
+          "shadow_learn": "학습(수동 제어 + 백그라운드 학습)",
+          "adaptive_auto": "자동제어(학습 데이터 기반 자동보정)"
         }
       },
       "prediction_mode": {
@@ -1022,8 +1022,14 @@
       }
     },
     "sensor": {
+      "ventilation_learning_episodes": {
+        "name": "환기 학습 건수"
+      },
+      "ventilation_learning_confidence": {
+        "name": "환기 학습 신뢰도 (표본 충족률)"
+      },
       "learning_confidence": {
-        "name": "학습 신뢰도",
+        "name": "기본 모델 학습 신뢰도",
         "state_attributes": {
           "stage": {
             "name": "학습 단계",
@@ -1186,6 +1192,9 @@
       }
     },
     "switch": {
+      "auto_apply_pid": {
+        "name": "추천 PID 자동 적용"
+      },
       "sunrise_saving": {
         "name": "일출 절약 모드",
         "state_attributes": {

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import math
 from typing import Any
+from .learner import TuningParameters
 
 from .const import (
     DEFAULT_TAU_D,
@@ -337,3 +338,64 @@ def evaluate_sensor_recovery(
         return True, False, None
 
     return False, True, recovery_first_at
+
+
+def recommend_derivative_gain(
+    gains: TuningParameters, manual_kd: float | None, sample_period: int, max_i: float
+) -> float | None:
+    """Compare bounded derivative gains on the learned delayed temperature model."""
+    from collections import deque
+    from datetime import timedelta, timezone
+
+    if (
+        manual_kd is None or not math.isfinite(manual_kd) or manual_kd < 0
+        or not 10 <= sample_period <= 300 or gains.learned_rate <= 0
+    ):
+        return None
+
+    step_minutes = sample_period / 60
+    steps = math.ceil(90 / step_minutes)
+    start = datetime(2000, 1, 1, tzinfo=timezone.utc)
+
+    def evaluate(kd: float, delay_minutes: float, initial_error: float) -> tuple[float, float]:
+        delay_steps = max(1, round(delay_minutes / step_minutes))
+        output_delay = deque([0.0] * delay_steps)
+        value = -initial_error
+        integral = filtered_d = cumulative_error = overshoot = 0.0
+        prev_val = last_d_time = None
+        for i in range(steps):
+            result = compute_pid_step(
+                indoor_val=value, target_val=0.0, outdoor_val=-10.0,
+                has_outdoor_sensor=True, is_heating=True, kp=gains.kp, ki=gains.ki,
+                kd=kd, ke=gains.ke, max_i=max_i, dt=sample_period,
+                sample_period=sample_period, now=start + timedelta(seconds=i * sample_period),
+                force=False, integral=integral, filtered_d=filtered_d,
+                last_d_calc_time=last_d_time, prev_val=prev_val, freeze_integral=False,
+            )
+            integral, filtered_d = result.integral, result.filtered_d
+            last_d_time, prev_val = result.last_d_calc_time, result.prev_val
+            effort = output_delay.popleft()
+            output_delay.append(result.final_output / 100)
+            value += step_minutes * (
+                gains.learned_rate * effort - gains.learned_loss * (value + 10)
+            )
+            cumulative_error += abs(value)
+            overshoot = max(overshoot, value)
+        return cumulative_error / steps, overshoot
+
+    # Check both nominal and longer delays before trusting a lower model error.
+    cases = ((gains.dead_time_min, 0.3), (gains.dead_time_min * 1.5, 0.7))
+    baseline = [evaluate(manual_kd, *case) for case in cases]
+    candidates = (
+        (manual_kd * 0.5, manual_kd * 1.5)
+        if manual_kd > 0
+        else (min(20.0, gains.kp * 0.25),)
+    )
+    for candidate in candidates:
+        results = [evaluate(candidate, *case) for case in cases]
+        if all(
+            error <= old_error and peak <= old_peak + 0.02
+            for (error, peak), (old_error, old_peak) in zip(results, baseline)
+        ) and sum(error for error, _ in results) < 0.98 * sum(error for error, _ in baseline):
+            return round(candidate, 4)
+    return None

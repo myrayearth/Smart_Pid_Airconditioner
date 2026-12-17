@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 import contextlib
+from dataclasses import replace
 from datetime import datetime, timedelta
 import logging
 import math
@@ -19,6 +20,8 @@ from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.sun import get_astral_event_date
 import homeassistant.util.dt as dt_util
 
+from .pid_core import recommend_derivative_gain
+
 from .const import (
     MIN_SUNRISE_OFFSET_MIN,
     MAX_SUNRISE_OFFSET_MIN,
@@ -31,6 +34,9 @@ from .const import (
     CONF_INDOOR_SENSOR,
     CONF_INERTIA_PROFILE,
     CONF_KD,
+    CONF_AUTO_APPLY_PID,
+    CONF_SAMPLE_PERIOD,
+    CONF_MAX_I,
     CONF_KE,
     CONF_KI,
     CONF_KP,
@@ -69,6 +75,9 @@ from .const import (
     DEFAULT_DEVICE_UNAVAILABLE_GRACE_SEC,
     DEFAULT_INERTIA_PROFILE,
     DEFAULT_KE,
+    DEFAULT_KD,
+    DEFAULT_SAMPLE_PERIOD,
+    DEFAULT_MAX_I,
     DEFAULT_KI,
     DEFAULT_KP,
     DEFAULT_MANUAL_OVERRIDE_MIN,
@@ -89,6 +98,7 @@ from .const import (
     DEFAULT_VENT_LOGIC,
     DEFAULT_VENT_MODE,
     DEFAULT_VENT_RECOVERY_CONTROL,
+    MIN_VENT_RECOVERY_EPISODES,
     DOMAIN,
     THERMOSTAT_TYPE_HEAT_COOL,
     THERMOSTAT_TYPE_HEATER,
@@ -124,16 +134,6 @@ from .ventilation import VentState, VentStatus
 _LOGGER = logging.getLogger(__name__)
 _MAX_OUTAGE_BUFFERED_TICKS = 10
 
-
-def _same_pid_gains(a: TuningParameters | None, b: TuningParameters | None) -> bool:
-    """Return True when two TuningParameters have identical effective (kp, ki, ke)."""
-    if a is None or b is None:
-        return a is b
-    return (
-        math.isclose(a.kp, b.kp, rel_tol=0.0, abs_tol=1e-6)
-        and math.isclose(a.ki, b.ki, rel_tol=0.0, abs_tol=1e-6)
-        and math.isclose(a.ke, b.ke, rel_tol=0.0, abs_tol=1e-6)
-    )
 
 
 def _offset_minutes(value: Any, default: int) -> int:
@@ -232,8 +232,10 @@ class SmartPIDRuntime:
             self._get_setting(CONF_RECORDER_BOOTSTRAP, DEFAULT_RECORDER_BOOTSTRAP)
         )
 
+        self.auto_apply_pid = bool(self._get_setting(CONF_AUTO_APPLY_PID, False))
         self.baseline = TuningParameters(
             kp=float(self._get_setting(CONF_KP, DEFAULT_KP)),
+            kd=float(self._get_setting(CONF_KD, DEFAULT_KD)),
             ki=float(self._get_setting(CONF_KI, DEFAULT_KI)),
             ke=float(self._get_setting(CONF_KE, DEFAULT_KE)),
         )
@@ -291,12 +293,23 @@ class SmartPIDRuntime:
         return self.snapshot.hum_rls if self.is_humidity else self.snapshot.temp_rls
 
     def _recompute_recommended(self, rls: Any | None = None) -> TuningParameters:
-        return self.tuner.compute(
-            self._active_rls() if rls is None else rls,
+        rls = self._active_rls() if rls is None else rls
+        recommendation = self.tuner.compute(
+            rls,
             prediction_mode=self.prediction_mode,
             dead_time_min=self.snapshot.coasting.get_effective_dead_time(),
             baseline=self.baseline,
         )
+        if self.is_humidity or rls.sample_count < 20 or self.snapshot.coasting.response_delay_samples < 3:
+            return recommendation
+        kd = recommend_derivative_gain(
+            recommendation,
+            self.baseline.kd,
+            int(self._get_setting(CONF_SAMPLE_PERIOD, DEFAULT_SAMPLE_PERIOD)),
+            float(self._get_setting(CONF_MAX_I, DEFAULT_MAX_I)),
+        )
+        return replace(recommendation, kd=kd)
+
 
     def subscribe(self, cb: Callable[[], None]) -> Callable[[], None]:
         """Subscribe to runtime diagnostic/state updates."""
@@ -793,7 +806,7 @@ class SmartPIDRuntime:
         self, manual_kp: float, manual_ki: float, manual_ke: float
     ) -> tuple[float, float, float, str | None]:
         """Return active PID parameters based on tuning_mode and confidence gating."""
-        if self.tuning_mode != TUNING_MODE_AUTO:
+        if self.tuning_mode != TUNING_MODE_AUTO or not self.auto_apply_pid:
             return manual_kp, manual_ki, manual_ke, self.fallback_reason
 
         stage, _ = self.get_confidence()
@@ -801,16 +814,35 @@ class SmartPIDRuntime:
             self.fallback_reason = "insufficient_valid_cycles"
             return manual_kp, manual_ki, manual_ke, self.fallback_reason
 
-        if self._applied_auto_params is None:
+        applied = self._applied_auto_params
+        safety = self.snapshot.safety
+        # A candidate must finish evaluation before another can replace it.
+        materially_changed = applied is not None and any(
+            abs(new - old) > max(abs(old) * 0.1, 0.001)
+            for new, old in (
+                (self.recommended.kp, applied.kp),
+                (self.recommended.ki, applied.ki),
+                (self.recommended.ke, applied.ke),
+                (self.recommended.kd if self.recommended.kd is not None else (self.baseline.kd or 0.0),
+                 applied.kd if applied.kd is not None else (self.baseline.kd or 0.0)),
+            )
+        )
+        if applied is None or (
+            materially_changed
+            and safety.active_snapshot is None
+            and safety.last_fallback_reason is None
+        ):
             can_apply, reason = self.snapshot.safety.can_auto_apply(
                 self._active_rls().sample_count,
                 self.snapshot.coasting.accepted_count,
             )
             if not can_apply:
                 self.fallback_reason = reason
+                if applied is not None:
+                    return applied.kp, applied.ki, applied.ke, reason
                 return manual_kp, manual_ki, manual_ke, reason
 
-            prev = TuningParameters(kp=manual_kp, ki=manual_ki, ke=manual_ke)
+            prev = applied or TuningParameters(kp=manual_kp, ki=manual_ki, ke=manual_ke, kd=self.baseline.kd)
             base_mae = self.snapshot.safety.mean_absolute_error
             self.snapshot.safety.begin_application(
                 prev_params=prev,
@@ -829,6 +861,46 @@ class SmartPIDRuntime:
             self._applied_auto_params.ke,
             None,
         )
+
+    def get_display_pid_params(self) -> tuple[float, float, float]:
+        """Read the current gains without creating a new application."""
+        stage, _ = self.get_confidence()
+        applied = self.baseline
+        if (
+            self.auto_apply_pid and self.tuning_mode == TUNING_MODE_AUTO
+            and stage in (ConfidenceStage.TUNED, ConfidenceStage.OPTIMIZED)
+            and self._applied_auto_params is not None
+        ):
+            applied = self._applied_auto_params
+        return applied.kp, applied.ki, applied.ke
+
+    def get_effective_kd(self, manual_kd: float) -> float:
+        applied = self._applied_auto_params
+        stage, _ = self.get_confidence()
+        if (
+            self.auto_apply_pid and self.tuning_mode == TUNING_MODE_AUTO
+            and stage in (ConfidenceStage.TUNED, ConfidenceStage.OPTIMIZED)
+            and applied is not None and applied.kd is not None
+        ):
+            return applied.kd
+        return manual_kd
+
+    async def async_set_auto_apply_pid(self, enabled: bool) -> None:
+        async with self._snapshot_lock:
+            if enabled == self.auto_apply_pid:
+                return
+            self.hass.config_entries.async_update_entry(
+                self.entry, options={**self.entry.options, CONF_AUTO_APPLY_PID: enabled}
+            )
+            self.auto_apply_pid = enabled
+            if not enabled:
+                self._applied_auto_params = None
+                self.snapshot.safety.applied_params = None
+                self.snapshot.safety.active_snapshot = None
+                self._snapshot_generation += 1
+                self._dirty = True
+                self.store.async_delay_save(self.snapshot.to_dict, delay=600)
+        self._notify_subscribers()
 
     def get_outdoor_coast_status(self) -> tuple[float, str]:
         """Return (outdoor_coast_correction, outdoor_band_status) for current outdoor temp."""
@@ -1036,7 +1108,7 @@ class SmartPIDRuntime:
         ):
             return False
         vl = self.snapshot.vent_learner
-        if vl.total_learned_episodes < 3:
+        if vl.total_learned_episodes < MIN_VENT_RECOVERY_EPISODES:
             return False
         plan = vl.get_active_recovery_plan()
         if plan is None:
@@ -1048,6 +1120,8 @@ class SmartPIDRuntime:
 
     def record_cycle_performance(self, cycle_mae: float, cycle_overshoot: float) -> bool:
         """Evaluate post-apply performance; returns True if auto-rollback occurred."""
+        if not self.auto_apply_pid or self.tuning_mode != TUNING_MODE_AUTO:
+            return False
         rolled_back = self.snapshot.safety.record_post_apply_cycle(
             cycle_mae=cycle_mae,
             cycle_overshoot=cycle_overshoot,
@@ -1086,8 +1160,9 @@ class SmartPIDRuntime:
         self.tuning_mode = mode
         if mode != TUNING_MODE_AUTO:
             self._applied_auto_params = None
-            if self.snapshot.safety.applied_params is not None:
+            if self.snapshot.safety.applied_params is not None or self.snapshot.safety.active_snapshot is not None:
                 self.snapshot.safety.applied_params = None
+                self.snapshot.safety.active_snapshot = None
                 self._dirty = True
                 self.store.async_delay_save(self.snapshot.to_dict, delay=600)
         new_options = dict(self.entry.options)
@@ -1106,35 +1181,6 @@ class SmartPIDRuntime:
             return
         self.prediction_mode = mode
         self.recommended = self._recompute_recommended()
-        if self.tuning_mode == TUNING_MODE_AUTO:
-            stage, _ = self.get_confidence()
-            if (
-                stage in (ConfidenceStage.TUNED, ConfidenceStage.OPTIMIZED)
-                and not _same_pid_gains(self.recommended, self._applied_auto_params)
-            ):
-                can_apply, reason = self.snapshot.safety.can_auto_apply(
-                    self._active_rls().sample_count,
-                    self.snapshot.coasting.accepted_count,
-                )
-                if can_apply:
-                    prev = (
-                        self._applied_auto_params
-                        if self._applied_auto_params is not None
-                        else self.baseline
-                    )
-                    base_mae = self.snapshot.safety.mean_absolute_error
-                    self.snapshot.safety.begin_application(
-                        prev_params=prev,
-                        baseline_mae=max(0.15, base_mae) if base_mae is not None else 0.3,
-                        baseline_overshoot=0.4,
-                        applied_params=self.recommended,
-                    )
-                    self._applied_auto_params = self.recommended
-                    self.fallback_reason = None
-                    self._dirty = True
-                    self.store.async_delay_save(self.snapshot.to_dict, delay=600)
-                elif self._applied_auto_params is None:
-                    self.fallback_reason = reason
         new_options = dict(self.entry.options)
         new_options[CONF_PREDICTION_MODE] = mode
         al_sec = new_options.get("adaptive_learning")
@@ -1159,6 +1205,7 @@ class SmartPIDRuntime:
             },
             "runtime_config": {
                 "tuning_mode": self.tuning_mode,
+                "auto_apply_pid": self.auto_apply_pid,
                 "prediction_mode": self.prediction_mode,
                 "inertia_profile": self.inertia_profile,
                 "tau_em_min": tau_em,

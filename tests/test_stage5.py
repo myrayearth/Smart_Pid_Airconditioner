@@ -69,6 +69,7 @@ async def test_adaptive_auto_gating_early_stop_and_rollback(hass) -> None:
             CONF_KI: 0.5,
             CONF_KE: 0.6,
             CONF_TUNING_MODE: TUNING_MODE_AUTO,
+            "auto_apply_pid": True,
         },
         version=2,
     )

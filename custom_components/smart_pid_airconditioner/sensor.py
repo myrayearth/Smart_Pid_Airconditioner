@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .config_utils import SmartPIDRuntimeEntityMixin
+from .const import MIN_VENT_RECOVERY_EPISODES, is_heating_type
 from .learner import CyclePhase
 from .runtime import SmartPIDRuntime
 from .ventilation import VentState
@@ -27,16 +28,19 @@ async def async_setup_entry(
 ) -> None:
     """Set up diagnostic sensors for Smart PID Air Conditioner."""
     runtime: SmartPIDRuntime = entry.runtime_data
-    async_add_entities(
-        [
-            SmartPIDConfidenceSensor(entry, runtime),
-            SmartPIDCyclePhaseSensor(entry, runtime),
-            SmartPIDPredictedCoastSensor(entry, runtime),
-            SmartPIDRecommendedTuningSensor(entry, runtime),
-            SmartPIDVentilationStateSensor(entry, runtime),
-        ],
-        True,
-    )
+    sensors = [
+        SmartPIDConfidenceSensor(entry, runtime),
+        SmartPIDCyclePhaseSensor(entry, runtime),
+        SmartPIDPredictedCoastSensor(entry, runtime),
+        SmartPIDRecommendedTuningSensor(entry, runtime),
+        SmartPIDVentilationStateSensor(entry, runtime),
+    ]
+    if is_heating_type(runtime.thermostat_type):
+        sensors.extend((
+            SmartPIDVentilationEpisodesSensor(entry, runtime),
+            SmartPIDVentilationConfidenceSensor(entry, runtime),
+        ))
+    async_add_entities(sensors, True)
 
 
 class _BaseSmartPIDDiagnosticSensor(SmartPIDRuntimeEntityMixin, SensorEntity):
@@ -158,10 +162,18 @@ class SmartPIDRecommendedTuningSensor(_BaseSmartPIDDiagnosticSensor):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         rec = self._runtime.recommended
+        baseline = self._runtime.baseline
+        kp, ki, ke = self._runtime.get_display_pid_params()
         return {
             "recommended_kp": rec.kp,
             "recommended_ki": rec.ki,
             "recommended_ke": rec.ke,
+            "recommended_kd": rec.kd,
+            "applied_kp": kp,
+            "applied_ki": ki,
+            "applied_ke": ke,
+            "applied_kd": self._runtime.get_effective_kd(baseline.kd or 0.0),
+            "kd_recommendation_status": "validated_on_model" if rec.kd is not None else "manual_fallback",
             "learned_rate": rec.learned_rate,
             "learned_loss": rec.learned_loss,
             "learned_dead_time_min": rec.dead_time_min,
@@ -215,3 +227,29 @@ class SmartPIDVentilationStateSensor(_BaseSmartPIDDiagnosticSensor):
                 plan.get("remaining_heat_min") if isinstance(plan, dict) else None
             ),
         }
+
+
+class SmartPIDVentilationEpisodesSensor(_BaseSmartPIDDiagnosticSensor):
+    """Number of accepted ventilation learning episodes."""
+
+    def __init__(self, entry: ConfigEntry, runtime: SmartPIDRuntime) -> None:
+        super().__init__(entry, runtime, "ventilation_learning_episodes")
+
+    @property
+    def native_value(self) -> int:
+        return self._runtime.snapshot.vent_learner.total_learned_episodes
+
+
+class SmartPIDVentilationConfidenceSensor(_BaseSmartPIDDiagnosticSensor):
+    """Progress toward the minimum ventilation sample count for recovery control."""
+
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, entry: ConfigEntry, runtime: SmartPIDRuntime) -> None:
+        super().__init__(entry, runtime, "ventilation_learning_confidence")
+
+    @property
+    def native_value(self) -> float:
+        episodes = self._runtime.snapshot.vent_learner.total_learned_episodes
+        return round(min(1.0, episodes / MIN_VENT_RECOVERY_EPISODES) * 100, 1)

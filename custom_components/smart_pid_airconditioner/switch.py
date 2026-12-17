@@ -22,7 +22,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up config switches for Smart PID Air Conditioner."""
     runtime: SmartPIDRuntime = entry.runtime_data
-    entities: list[SwitchEntity] = []
+    entities: list[SwitchEntity] = [SmartPIDAutoApplySwitch(entry, runtime)]
     if is_heating_type(runtime.thermostat_type):
         entities.append(SmartPIDSunriseSavingSwitch(entry, runtime))
         entities.append(SmartPIDVentRecoverySwitch(entry, runtime))
@@ -125,3 +125,22 @@ class SmartPIDVentRecoverySwitch(SmartPIDRuntimeEntityMixin, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._runtime.async_set_vent_recovery_control_enabled(False)
+
+
+class SmartPIDAutoApplySwitch(SmartPIDRuntimeEntityMixin, SwitchEntity):
+    """Allow learned PID gains to be applied in automatic control mode."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, entry: ConfigEntry, runtime: SmartPIDRuntime) -> None:
+        self._init_runtime_entity(entry, runtime, "auto_apply_pid")
+
+    @property
+    def is_on(self) -> bool:
+        return self._runtime.auto_apply_pid
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._runtime.async_set_auto_apply_pid(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._runtime.async_set_auto_apply_pid(False)

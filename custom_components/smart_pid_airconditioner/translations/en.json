@@ -1005,11 +1005,11 @@
     },
     "select": {
       "tuning_mode": {
-        "name": "Learning Tuning Mode",
+        "name": "Automatic Control Mode",
         "state": {
-          "manual_pid": "Manual PID (Legacy)",
-          "shadow_learn": "Shadow Learn (Background Learning Only)",
-          "adaptive_auto": "Adaptive Auto (Early Stop + Auto Tune)"
+          "manual_pid": "Manual PID Parameter Control",
+          "shadow_learn": "Learning (Manual Control + Background Learning)",
+          "adaptive_auto": "Automatic Control (Learning-Based Adjustment)"
         }
       },
       "prediction_mode": {
@@ -1022,8 +1022,14 @@
       }
     },
     "sensor": {
+      "ventilation_learning_episodes": {
+        "name": "Ventilation Learning Episodes"
+      },
+      "ventilation_learning_confidence": {
+        "name": "Ventilation Learning Confidence (Sample Progress)"
+      },
       "learning_confidence": {
-        "name": "Learning Confidence",
+        "name": "Base Model Learning Confidence",
         "state_attributes": {
           "stage": {
             "name": "Learning stage",
@@ -1186,6 +1192,9 @@
       }
     },
     "switch": {
+      "auto_apply_pid": {
+        "name": "Apply Recommended PID Gains"
+      },
       "sunrise_saving": {
         "name": "Sunrise Saving Mode",
         "state_attributes": {
