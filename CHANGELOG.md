@@ -7,6 +7,14 @@
 
 ---
 
+## [0.7.1] - 2026-12-17
+
+### Fixed
+- `strings.json`, `translations/ko.json`, `translations/en.json`의 `services.bootstrap_from_influxdb.fields.ventilation_sensor_map.description`에서 Hassfest 번역 플레이스홀더 검사를 실패시키던 중괄호(`{...}`) 예제를 일반 설명 문구로 교체했습니다.
+- `manifest.json`에 `issue_tracker` 항목을 추가하고, 사용자 정의 저장소 릴리스 워크플로(`release.yml`)가 HACS 기본 스토어 등록 전용 체크(`brands`, `license`, `topics`)로 차단되지 않도록 `validate.yml` 호출 시 `skip_hacs: true`를 전달하면서 `hassfest`와 `pytest` 검증은 계속 필수로 유지했습니다.
+
+---
+
 ## [0.7.0] - 2026-12-17
 
 ### Added & Improved

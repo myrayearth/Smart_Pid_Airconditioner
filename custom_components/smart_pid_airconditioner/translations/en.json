@@ -1339,7 +1339,7 @@
         },
         "ventilation_sensor_map": {
           "name": "Per-Sensor Ventilation Mapping (Inverted Sensors, Optional)",
-          "description": "Per-entity override map for inverted or custom sensors (e.g. {\"binary_sensor.inverted_door\": {\"open\": [0, \"off\"], \"closed\": [1, \"on\"]}})."
+          "description": "Per-entity override map for inverted or custom sensors (e.g. map binary_sensor.inverted_door to open: [0, \"off\"] and closed: [1, \"on\"])."
         }
       }
     }

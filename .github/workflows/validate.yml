@@ -14,12 +14,18 @@ on:
         required: false
         type: string
         default: ""
+      skip_hacs:
+        description: "Skip HACS default-catalog checks when called from custom-repo release"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   hacs:
+    if: ${{ !inputs.skip_hacs }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
