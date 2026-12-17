@@ -1192,6 +1192,12 @@
       }
     },
     "switch": {
+      "ai_recommendations_enabled": {
+        "name": "AI 추천 반영"
+      },
+      "ai_pid_enabled": {
+        "name": "AI 추천 PID 적용"
+      },
       "auto_apply_pid": {
         "name": "추천 PID 자동 적용"
       },
@@ -1257,6 +1263,10 @@
     }
   },
   "services": {
+    "submit_ai_recommendation": {
+      "name": "AI 추천 제출",
+      "description": "외부 제어 추천 한 건을 검증하고 설정에 따라 적용합니다."
+    },
     "reset_learning": {
       "name": "자가학습 데이터 초기화",
       "description": "저장된 열/수분 모델, 코스팅 이력 및 안전 스냅샷을 초기화합니다."

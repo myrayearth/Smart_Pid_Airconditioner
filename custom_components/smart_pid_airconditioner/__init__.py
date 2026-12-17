@@ -286,6 +286,37 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             )
         return await async_bootstrap_from_influxdb(hass, runtime, dict(call.data))
 
+    async def _async_submit_ai_recommendation(call: ServiceCall) -> dict[str, Any]:
+        entity_id = call.data["entity_id"]
+        runtime = _resolve_runtime_for_entity(hass, entity_id)
+        if not entity_id.startswith("climate.") or runtime is None:
+            raise ServiceValidationError("Select an active Smart PID climate entity.")
+        user_id = getattr(call.context, "user_id", None)
+        if user_id is not None:
+            user = await hass.auth.async_get_user(user_id)
+            if user is None or not user.is_admin:
+                raise ServiceValidationError("Only HA administrators can submit AI recommendations.")
+        return await runtime.async_submit_ai_recommendation(dict(call.data))
+
+    if not hass.services.has_service(DOMAIN, "submit_ai_recommendation"):
+        pid_schema = {vol.Required(key): vol.Coerce(float) for key in ("kp", "ki", "kd")}
+        hass.services.async_register(
+            DOMAIN, "submit_ai_recommendation", _async_submit_ai_recommendation,
+            schema=vol.Schema({
+                vol.Required("entity_id"): cv.entity_id,
+                vol.Required("recommendation_id"): vol.All(str, vol.Length(min=1, max=100)),
+                vol.Required("observed_from"): str,
+                vol.Required("observed_to"): str,
+                vol.Required("expires_at"): str,
+                vol.Required("evidence"): vol.All(str, vol.Length(min=1, max=2000)),
+                vol.Required("baseline_prediction_mode"): vol.In(("eco", "balanced", "comfort")),
+                vol.Required("baseline_pid"): pid_schema,
+                vol.Optional("prediction_mode"): vol.In(("eco", "balanced", "comfort")),
+                vol.Optional("pid"): pid_schema,
+            }),
+            supports_response=SupportsResponse.OPTIONAL,
+        )
+
     if not hass.services.has_service(DOMAIN, SERVICE_RESET_LEARNING):
         hass.services.async_register(
             DOMAIN,

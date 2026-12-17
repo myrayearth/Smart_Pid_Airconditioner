@@ -28,6 +28,10 @@ async def async_setup_entry(
         entities.append(SmartPIDVentRecoverySwitch(entry, runtime))
     if not is_humidity_type(runtime.thermostat_type):
         entities.append(SmartPIDPredictiveOnSwitch(entry, runtime))
+        entities.extend([
+            SmartPIDAISwitch(entry, runtime, "ai_recommendations_enabled"),
+            SmartPIDAISwitch(entry, runtime, "ai_pid_enabled"),
+        ])
     if entities:
         async_add_entities(entities, True)
 
@@ -144,3 +148,30 @@ class SmartPIDAutoApplySwitch(SmartPIDRuntimeEntityMixin, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self._runtime.async_set_auto_apply_pid(False)
+
+
+class SmartPIDAISwitch(SmartPIDRuntimeEntityMixin, SwitchEntity):
+    """Opt in to external recommendations or their numeric PID candidates."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, entry: ConfigEntry, runtime: SmartPIDRuntime, key: str) -> None:
+        self._key = key
+        self._init_runtime_entity(entry, runtime, key)
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self._runtime.entry.options.get(self._key, False))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "last_recommendation": self._runtime.last_ai_recommendation,
+            "last_applied_recommendation": self._runtime.entry.options.get("last_ai_applied"),
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._runtime.async_set_ai_option(self._key, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._runtime.async_set_ai_option(self._key, False)

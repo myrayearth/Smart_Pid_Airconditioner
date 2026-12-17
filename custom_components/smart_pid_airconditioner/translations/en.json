@@ -1192,6 +1192,12 @@
       }
     },
     "switch": {
+      "ai_recommendations_enabled": {
+        "name": "Apply AI Recommendations"
+      },
+      "ai_pid_enabled": {
+        "name": "Apply AI PID Candidates"
+      },
       "auto_apply_pid": {
         "name": "Apply Recommended PID Gains"
       },
@@ -1257,6 +1263,10 @@
     }
   },
   "services": {
+    "submit_ai_recommendation": {
+      "name": "Submit AI recommendation",
+      "description": "Validate and optionally apply one external tuning recommendation."
+    },
     "reset_learning": {
       "name": "Reset Learning Data",
       "description": "Reset self-learning models, coasting history, and safety snapshots."

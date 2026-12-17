@@ -829,6 +829,7 @@ class SmartPIDRuntime:
         )
         if applied is None or (
             materially_changed
+            and not self.ai_pid_override_active
             and safety.active_snapshot is None
             and safety.last_fallback_reason is None
         ):
@@ -843,16 +844,7 @@ class SmartPIDRuntime:
                 return manual_kp, manual_ki, manual_ke, reason
 
             prev = applied or TuningParameters(kp=manual_kp, ki=manual_ki, ke=manual_ke, kd=self.baseline.kd)
-            base_mae = self.snapshot.safety.mean_absolute_error
-            self.snapshot.safety.begin_application(
-                prev_params=prev,
-                baseline_mae=max(0.15, base_mae) if base_mae is not None else 0.3,
-                baseline_overshoot=0.4,
-                applied_params=self.recommended,
-            )
-            self._applied_auto_params = self.recommended
-            self._dirty = True
-            self.store.async_delay_save(self.snapshot.to_dict, delay=600)
+            self._begin_pid_application(prev, self.recommended)
 
         self.fallback_reason = None
         return (
@@ -861,6 +853,122 @@ class SmartPIDRuntime:
             self._applied_auto_params.ke,
             None,
         )
+
+    def _begin_pid_application(self, previous: TuningParameters, candidate: TuningParameters) -> None:
+        safety = self.snapshot.safety
+        mae = safety.mean_absolute_error
+        safety.begin_application(
+            prev_params=previous,
+            baseline_mae=max(0.15, mae) if mae is not None else 0.3,
+            baseline_overshoot=0.4,
+            applied_params=candidate,
+        )
+        self._applied_auto_params = candidate
+        self._snapshot_generation += 1
+        self._dirty = True
+        self.store.async_delay_save(self.snapshot.to_dict, delay=600)
+
+    @property
+    def last_ai_recommendation(self) -> dict[str, Any]:
+        return dict(self.entry.options.get("last_ai_recommendation", {}))
+
+    @property
+    def ai_pid_override_active(self) -> bool:
+        record = self.entry.options.get("last_ai_applied", {})
+        return (
+            self.entry.options.get("ai_recommendations_enabled", False)
+            and self.entry.options.get("ai_pid_enabled", False)
+            and record.get("status") == "applied"
+            and "pid" in record
+        )
+
+    async def async_set_ai_option(self, key: str, enabled: bool) -> None:
+        async with self._snapshot_lock:
+            self.hass.config_entries.async_update_entry(
+                self.entry, options={**self.entry.options, key: enabled}
+            )
+        self._notify_subscribers()
+
+    async def async_submit_ai_recommendation(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Validate and optionally apply one recent, non-replayed recommendation."""
+        async with self._snapshot_lock:
+            result = await self._process_ai_recommendation(data)
+        self._notify_subscribers()
+        return result
+
+    async def _process_ai_recommendation(self, data: dict[str, Any]) -> dict[str, Any]:
+        if self.is_humidity or not self.is_active_runtime():
+            return {"status": "rejected", "reason": "unsupported_or_unloaded"}
+
+        now = dt_util.utcnow()
+        start, end, expires = (
+            dt_util.parse_datetime(data[key]) for key in ("observed_from", "observed_to", "expires_at")
+        )
+        if (
+            any(value is None or value.tzinfo is None for value in (start, end, expires))
+            or not start < end <= now < expires
+            or expires > end + timedelta(hours=24)
+        ):
+            return {"status": "rejected", "reason": "invalid_or_expired_window"}
+        if ("pid" in data) == ("prediction_mode" in data):
+            return {"status": "rejected", "reason": "choose_one_change"}
+        latest = self.last_ai_recommendation
+        previous_end = dt_util.parse_datetime(latest["observed_to"]) if latest else None
+        if latest.get("recommendation_id") == data["recommendation_id"] or (
+            previous_end is not None and end <= previous_end
+        ):
+            return {"status": "rejected", "reason": "duplicate_or_older"}
+
+        kp, ki, ke = self.get_display_pid_params()
+        kd = self.get_effective_kd(self.baseline.kd or 0.0)
+        current = {"kp": kp, "ki": ki, "kd": kd}
+        candidate = data.get("pid")
+        safety = self.snapshot.safety
+        allowed, reason = safety.can_auto_apply(
+            self._active_rls().sample_count, self.snapshot.coasting.accepted_count
+        )
+        stage, _ = self.get_confidence()
+        if (
+            self.prediction_mode != data["baseline_prediction_mode"]
+            or any(not math.isclose(current[key], value, abs_tol=1e-6)
+                   for key, value in data["baseline_pid"].items())
+        ):
+            status, reason = "rejected", "baseline_changed"
+        elif candidate is not None and any(
+            not math.isfinite(value) or value < 0
+            or abs(value - current[key]) > abs(current[key]) * 0.10
+            or abs(value - (getattr(self.baseline, key) or 0.0)) > abs(getattr(self.baseline, key) or 0.0) * 0.50
+            for key, value in candidate.items()
+        ):
+            status, reason = "rejected", "pid_outside_bounds"
+        elif not self.entry.options.get("ai_recommendations_enabled") or self.tuning_mode != TUNING_MODE_AUTO:
+            status, reason = "held", "ai_or_auto_mode_disabled"
+        elif candidate is not None and (
+            not self.entry.options.get("ai_pid_enabled") or not self.auto_apply_pid
+        ):
+            status, reason = "held", "pid_switches_disabled"
+        elif stage not in (ConfidenceStage.TUNED, ConfidenceStage.OPTIMIZED):
+            status, reason = "held", "insufficient_valid_cycles"
+        elif safety.active_snapshot is not None:
+            status, reason = "held", "evaluation_in_progress"
+        elif not allowed:
+            status = "held"
+        elif (candidate == current or data.get("prediction_mode") == self.prediction_mode):
+            status, reason = "held", "no_change"
+        elif candidate is not None:
+            previous = TuningParameters(**current, ke=ke)
+            self._begin_pid_application(previous, replace(previous, **candidate))
+            status, reason = "applied", "evaluation_started"
+        else:
+            await self.async_set_prediction_mode(data["prediction_mode"])
+            status, reason = "applied", "profile_updated"
+
+        record = {**data, "status": status, "reason": reason}
+        options = {**self.entry.options, "last_ai_recommendation": record}
+        if status == "applied":
+            options["last_ai_applied"] = record
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
+        return {"status": status, "reason": reason}
 
     def get_display_pid_params(self) -> tuple[float, float, float]:
         """Read the current gains without creating a new application."""
@@ -1122,10 +1230,21 @@ class SmartPIDRuntime:
         """Evaluate post-apply performance; returns True if auto-rollback occurred."""
         if not self.auto_apply_pid or self.tuning_mode != TUNING_MODE_AUTO:
             return False
+        evaluation = self.snapshot.safety.active_snapshot
         rolled_back = self.snapshot.safety.record_post_apply_cycle(
             cycle_mae=cycle_mae,
             cycle_overshoot=cycle_overshoot,
         )
+        if evaluation is not None and self.snapshot.safety.active_snapshot is None:
+            record = self.entry.options.get("last_ai_applied", {})
+            candidate = record.get("pid")
+            applied = self._applied_auto_params
+            if candidate and applied and all(getattr(applied, key) == value for key, value in candidate.items()):
+                record = {**record, "evaluation": "rolled_back" if rolled_back else "passed"}
+                options = {**self.entry.options, "last_ai_applied": record}
+                if self.last_ai_recommendation.get("recommendation_id") == record["recommendation_id"]:
+                    options["last_ai_recommendation"] = record
+                self.hass.config_entries.async_update_entry(self.entry, options=options)
         if rolled_back is not None:
             self._applied_auto_params = rolled_back
             self.snapshot.safety.applied_params = rolled_back
@@ -1196,6 +1315,8 @@ class SmartPIDRuntime:
         outdoor_corr, outdoor_status = self.get_outdoor_coast_status()
         coasting = self.snapshot.coasting
         return {
+            "ai_recommendation": self.last_ai_recommendation,
+            "ai_applied_recommendation": self.entry.options.get("last_ai_applied"),
             "entry": {
                 "entry_id": self.entry.entry_id,
                 "title": self.entry.title,
@@ -1206,6 +1327,8 @@ class SmartPIDRuntime:
             "runtime_config": {
                 "tuning_mode": self.tuning_mode,
                 "auto_apply_pid": self.auto_apply_pid,
+                "ai_recommendations_enabled": bool(self.entry.options.get("ai_recommendations_enabled")),
+                "ai_pid_enabled": bool(self.entry.options.get("ai_pid_enabled")),
                 "prediction_mode": self.prediction_mode,
                 "inertia_profile": self.inertia_profile,
                 "tau_em_min": tau_em,

@@ -233,3 +233,50 @@ bootstrap_from_influxdb:
       default: true
       selector:
         boolean:
+
+submit_ai_recommendation:
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          filter:
+            - domain: climate
+              integration: smart_pid_airconditioner
+    recommendation_id:
+      required: true
+      selector:
+        text:
+    observed_from:
+      required: true
+      selector:
+        text:
+    observed_to:
+      required: true
+      selector:
+        text:
+    expires_at:
+      required: true
+      selector:
+        text:
+    evidence:
+      required: true
+      selector:
+        text:
+          multiline: true
+    baseline_prediction_mode:
+      required: true
+      selector:
+        select:
+          options: [eco, balanced, comfort]
+    baseline_pid:
+      required: true
+      selector:
+        object:
+    prediction_mode:
+      selector:
+        select:
+          options: [eco, balanced, comfort]
+    pid:
+      selector:
+        object:
