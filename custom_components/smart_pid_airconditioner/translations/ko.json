@@ -412,10 +412,16 @@
       "duplicate_dual_target_device": "이중 PWM 모드에서는 냉방/난방 또는 가습/제습 역할에 동일한 릴레이(스위치)를 지정할 수 없습니다."
     },
     "step": {
+      "ai_prompt": {
+        "title": "AI 분석 프롬프트",
+        "description": "프롬프트를 복사한 뒤 제출하면 AI 지원 설정을 저장합니다.",
+        "data": { "prompt": "AI 분석 프롬프트" }
+      },
       "init": {
         "title": "기본 파라미터 수정",
         "description": "제어기 유형, 센서, 사용 가능 모드 및 제어 파라미터를 수정합니다.",
         "data": {
+          "ai_support_enabled": "AI 지원 기능",
           "control_mode": "제어 방식",
           "target_device": "제어 대상 기기",
           "target_device_cool": "냉방 제어 대상 기기 (스위치/릴레이)",
@@ -1027,6 +1033,9 @@
       },
       "ventilation_learning_confidence": {
         "name": "환기 학습 신뢰도 (표본 충족률)"
+      },
+      "daily_analysis_report": {
+        "name": "일일 분석 보고서"
       },
       "learning_confidence": {
         "name": "기본 모델 학습 신뢰도",

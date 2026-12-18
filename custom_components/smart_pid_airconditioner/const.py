@@ -28,6 +28,7 @@ CONTROL_MODES = [
 ]
 DEFAULT_CONTROL_MODE = CONTROL_MODE_CLIMATE_DELTA
 
+CONF_AI_SUPPORT = "ai_support_enabled"
 CONF_TARGET_DEVICE = "target_device"
 CONF_TARGET_CLIMATE = "target_climate"
 CONF_TARGET_DEVICE_COOL = "target_device_cool"

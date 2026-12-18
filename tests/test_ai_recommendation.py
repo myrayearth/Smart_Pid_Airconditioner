@@ -46,6 +46,9 @@ async def test_ai_pid_service_checks_gates_and_rolls_back(hass):
             DOMAIN, "submit_ai_recommendation", payload, blocking=True, return_response=True
         )
 
+    assert (await submit(1))["reason"] == "ai_support_disabled"
+    assert not runtime.last_ai_recommendation
+    await runtime.async_set_ai_option("ai_support_enabled", True)
     assert (await submit(1))["reason"] == "ai_or_auto_mode_disabled"
     assert (await submit(1))["reason"] == "duplicate_or_older"
     await runtime.async_set_ai_option("ai_recommendations_enabled", True)
@@ -67,4 +70,51 @@ async def test_ai_pid_service_checks_gates_and_rolls_back(hass):
         runtime.record_cycle_performance(1, 1)
     assert runtime.get_effective_kd(100) == 100
     assert entry.options["last_ai_applied"]["evaluation"] == "rolled_back"
+    assert await async_unload_entry(hass, entry)
+
+
+@pytest.mark.asyncio
+async def test_ai_support_preserves_registry_choices_and_shows_prompt(hass):
+    from custom_components.smart_pid_airconditioner.config_flow import (
+        SmartPIDThermostatOptionsFlow,
+    )
+
+    entry = ConfigEntry(
+        entry_id="ai_support_flow", title="AI support heater",
+        data={"thermostat_type": "heater", "control_mode": "switch_pwm",
+              "target_device": "switch.ai_support_heater", "indoor_sensor": "sensor.temp"},
+    )
+    registry = er.async_get(hass)
+    thermostat = "climate.renamed_heater"
+    switch = "switch.ai_support_recommendations"
+    pid_switch = "switch.ai_support_pid"
+    for entity_id, key in (
+        (thermostat, "thermostat"),
+        (switch, "ai_recommendations_enabled"),
+        (pid_switch, "ai_pid_enabled"),
+    ):
+        registry.async_register(
+            entity_id, entry.entry_id, platform=entity_id.split(".")[0],
+            unique_id=f"{entry.entry_id}_{key}",
+        )
+    registry.async_update_entity(pid_switch, disabled_by=er.RegistryEntryDisabler.USER)
+
+    assert await async_setup_entry(hass, entry)
+    assert registry.async_get(switch).disabled_by == er.RegistryEntryDisabler.INTEGRATION
+    assert await async_unload_entry(hass, entry)
+
+    flow = SmartPIDThermostatOptionsFlow()
+    flow.hass = hass
+    flow._config_entry_internal = entry
+    form = await flow._async_finish_options({"ai_support_enabled": True})
+    assert form["step_id"] == "ai_prompt"
+    prompt = next(iter(form["data_schema"].schema)).default()
+    assert thermostat in prompt
+    saved = await flow.async_step_ai_prompt({"prompt": "edits are not stored"})
+    assert saved["data"] == {"ai_support_enabled": True}
+
+    hass.config_entries.async_update_entry(entry, options=saved["data"])
+    assert await async_setup_entry(hass, entry)
+    assert registry.async_get(switch).disabled_by is None
+    assert registry.async_get(pid_switch).disabled_by == er.RegistryEntryDisabler.USER
     assert await async_unload_entry(hass, entry)

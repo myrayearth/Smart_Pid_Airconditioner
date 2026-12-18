@@ -52,6 +52,7 @@ from .const import (
     CONF_SUNRISE_SAVING_ENABLED,
     CONF_SUNRISE_END_OFFSET_MIN,
     CONF_SUNRISE_START_OFFSET_MIN,
+    CONF_AI_SUPPORT,
     CONF_TARGET_CLIMATE,
     CONF_TARGET_DEVICE,
     CONF_TARGET_DEVICE_COOL,
@@ -876,7 +877,8 @@ class SmartPIDRuntime:
     def ai_pid_override_active(self) -> bool:
         record = self.entry.options.get("last_ai_applied", {})
         return (
-            self.entry.options.get("ai_recommendations_enabled", False)
+            self.entry.options.get(CONF_AI_SUPPORT, False)
+            and self.entry.options.get("ai_recommendations_enabled", False)
             and self.entry.options.get("ai_pid_enabled", False)
             and record.get("status") == "applied"
             and "pid" in record
@@ -899,6 +901,9 @@ class SmartPIDRuntime:
     async def _process_ai_recommendation(self, data: dict[str, Any]) -> dict[str, Any]:
         if self.is_humidity or not self.is_active_runtime():
             return {"status": "rejected", "reason": "unsupported_or_unloaded"}
+
+        if not self.entry.options.get(CONF_AI_SUPPORT, False):
+            return {"status": "rejected", "reason": "ai_support_disabled"}
 
         now = dt_util.utcnow()
         start, end, expires = (

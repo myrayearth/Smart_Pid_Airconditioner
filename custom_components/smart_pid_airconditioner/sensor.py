@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -11,11 +12,19 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, PERCENTAGE, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .config_utils import SmartPIDRuntimeEntityMixin
-from .const import MIN_VENT_RECOVERY_EPISODES, is_heating_type
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.util.dt import parse_datetime
+
+from .config_utils import SmartPIDRuntimeEntityMixin, build_device_info
+from .const import (
+    CONF_AI_SUPPORT,
+    CONF_TARGET_DEVICE,
+    MIN_VENT_RECOVERY_EPISODES,
+    is_heating_type,
+)
 from .learner import CyclePhase
 from .runtime import SmartPIDRuntime
 from .ventilation import VentState
@@ -40,7 +49,59 @@ async def async_setup_entry(
             SmartPIDVentilationEpisodesSensor(entry, runtime),
             SmartPIDVentilationConfidenceSensor(entry, runtime),
         ))
+    if (
+        entry.options.get(CONF_AI_SUPPORT, False)
+        and entry.options.get(CONF_TARGET_DEVICE, entry.data.get(CONF_TARGET_DEVICE))
+        == "switch.heat_control"
+    ):
+        sensors.append(SmartPIDDailyReportSensor(entry))
     async_add_entities(sensors, True)
+
+
+class SmartPIDDailyReportSensor(SensorEntity):
+    """Show the latest retained living-room analysis on the thermostat device."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "daily_analysis_report"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_should_poll = False
+    _source_entity_id = "sensor.smart_pid_living_room_daily_report"
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        self._attr_unique_id = f"{entry.entry_id}_daily_analysis_report"
+        self._attr_device_info = build_device_info(entry)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_track_state_change_event(
+                self.hass, self._source_entity_id, self._async_report_changed
+            )
+        )
+
+    @callback
+    def _async_report_changed(self, event: Event) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> datetime | None:
+        source = self.hass.states.get(self._source_entity_id)
+        return parse_datetime(source.state) if source else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        source = self.hass.states.get(self._source_entity_id)
+        if source is None:
+            return {}
+        return {
+            key: source.attributes[key]
+            for key in (
+                "status", "recommended_mode", "kp", "ki", "kd",
+                "notes", "observed_from", "observed_to",
+            )
+            if key in source.attributes
+        }
 
 
 class _BaseSmartPIDDiagnosticSensor(SmartPIDRuntimeEntityMixin, SensorEntity):

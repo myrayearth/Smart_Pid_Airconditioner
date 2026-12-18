@@ -537,6 +537,7 @@ def _install_ha_stubs() -> None:
 
     class SensorDeviceClass(str, Enum):
         ENUM = "enum"
+        TIMESTAMP = "timestamp"
         TEMPERATURE = "temperature"
         HUMIDITY = "humidity"
 
@@ -716,6 +717,12 @@ def _install_ha_stubs() -> None:
     # --- homeassistant.helpers.entity_registry ---
     er_mod = _ensure_module("homeassistant.helpers.entity_registry")
 
+    class RegistryEntryDisabler(str, Enum):
+        INTEGRATION = "integration"
+        USER = "user"
+
+    er_mod.RegistryEntryDisabler = RegistryEntryDisabler
+
     class FakeRegistry:
         def __init__(self) -> None:
             self._entities: dict[tuple[Any, str, str], str] = {}
@@ -735,6 +742,7 @@ def _install_ha_stubs() -> None:
                 config_entry_id=config_entry_id,
                 platform=domain,
                 unique_id=unique_id,
+                disabled_by=None,
             )
             if platform is not None and unique_id is not None:
                 self._entities[(platform, domain, unique_id)] = entity_id
@@ -744,6 +752,12 @@ def _install_ha_stubs() -> None:
 
         def async_get_entity_id(self, platform: Any, domain: str, unique_id: str) -> str | None:
             return self._entities.get((platform, domain, unique_id))
+
+        def async_update_entity(self, entity_id: str, **changes: Any) -> Any:
+            entry = self._by_entity_id[entity_id]
+            for key, value in changes.items():
+                setattr(entry, key, value)
+            return entry
 
         def async_remove(self, entity_id: str) -> None:
             self._by_entity_id.pop(entity_id, None)

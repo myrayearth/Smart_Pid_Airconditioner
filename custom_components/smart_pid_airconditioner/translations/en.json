@@ -412,10 +412,16 @@
       "duplicate_dual_target_device": "Dual PWM mode requires distinct relay switches for opposing roles."
     },
     "step": {
+      "ai_prompt": {
+        "title": "AI analysis prompt",
+        "description": "Copy the prompt, then submit to save the AI support setting.",
+        "data": { "prompt": "AI analysis prompt" }
+      },
       "init": {
         "title": "기본 파라미터 수정",
         "description": "제어기 유형, 센서, 사용 가능 모드 및 제어 파라미터를 수정합니다.",
         "data": {
+          "ai_support_enabled": "AI support",
           "control_mode": "제어 방식",
           "target_device": "제어 대상 기기",
           "target_device_cool": "냉방 제어 대상 기기 (스위치/릴레이)",
@@ -1027,6 +1033,9 @@
       },
       "ventilation_learning_confidence": {
         "name": "Ventilation Learning Confidence (Sample Progress)"
+      },
+      "daily_analysis_report": {
+        "name": "Daily analysis report"
       },
       "learning_confidence": {
         "name": "Base Model Learning Confidence",

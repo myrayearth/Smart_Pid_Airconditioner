@@ -10,14 +10,19 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
 )
 
 from .config_utils import get_entry_setting
 from .const import (
+    CONF_AI_SUPPORT,
     CONF_AUX_TEMP_SENSOR,
     CONF_AVAILABLE_FAN_MODES,
     CONF_AVAILABLE_HVAC_MODES,
@@ -35,6 +40,7 @@ from .const import (
     DEFAULT_THERMOSTAT_TYPE,
     DOMAIN,
     THERMOSTAT_TYPES,
+    is_humidity_type,
 )
 from .flow_schemas import (
     ACTION_OPTIONS,
@@ -281,6 +287,7 @@ class SmartPIDThermostatOptionsFlow(config_entries.OptionsFlowWithReload):
     def __init__(self) -> None:
         """Initialize options flow."""
         self._options_data: dict[str, Any] = {}
+        self._pending_options: dict[str, Any] = {}
 
     def _get_val(self, key: str, default: Any = None) -> Any:
         """Get configuration value from options or data, searching top-level and nested sections."""
@@ -315,6 +322,10 @@ class SmartPIDThermostatOptionsFlow(config_entries.OptionsFlowWithReload):
             )
             if not errors:
                 self._options_data = payload
+                self._options_data[CONF_AI_SUPPORT] = (
+                    not is_humidity_type(active_thermostat_type)
+                    and user_input.get(CONF_AI_SUPPORT, self._get_val(CONF_AI_SUPPORT, False))
+                )
                 if active_control_mode == CONTROL_MODE_SWITCH_PWM:
                     return await self.async_step_sections_pwm()
                 return await self.async_step_sections_climate()
@@ -325,6 +336,12 @@ class SmartPIDThermostatOptionsFlow(config_entries.OptionsFlowWithReload):
             get_val=self._get_val,
             is_options=True,
         )
+        if not is_humidity_type(active_thermostat_type):
+            schema = schema.extend({
+                vol.Optional(
+                    CONF_AI_SUPPORT, default=self._get_val(CONF_AI_SUPPORT, False)
+                ): BooleanSelector(),
+            })
         if errors and user_input is not None:
             schema = self.add_suggested_values_to_schema(schema, user_input)
 
@@ -349,7 +366,7 @@ class SmartPIDThermostatOptionsFlow(config_entries.OptionsFlowWithReload):
                     self._options_data,
                     processed,
                 )
-                return self.async_create_entry(title="", data=new_options)
+                return await self._async_finish_options(new_options)
 
         schema = build_pwm_sections_schema(self._get_val)
         if errors and user_input is not None:
@@ -373,7 +390,7 @@ class SmartPIDThermostatOptionsFlow(config_entries.OptionsFlowWithReload):
                     self._options_data,
                     prepared,
                 )
-                return self.async_create_entry(title="", data=new_options)
+                return await self._async_finish_options(new_options)
 
         selected_hvac_modes = (
             self._options_data.get(
@@ -404,4 +421,46 @@ class SmartPIDThermostatOptionsFlow(config_entries.OptionsFlowWithReload):
             schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(
             step_id="sections_climate", data_schema=schema, errors=errors
+        )
+
+    async def _async_finish_options(
+        self, options: dict[str, Any]
+    ) -> config_entries.ConfigFlowResult:
+        if not options.get(CONF_AI_SUPPORT, False):
+            return self.async_create_entry(title="", data=options)
+        self._pending_options = options
+        return await self.async_step_ai_prompt()
+
+    async def async_step_ai_prompt(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Show a copyable prompt without saving edits to the prompt itself."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data=self._pending_options)
+
+        entity_id = er.async_get(self.hass).async_get_entity_id(
+            "climate", DOMAIN, f"{self.config_entry.entry_id}_thermostat"
+        )
+        target = entity_id or "climate.<Smart PID entity ID>"
+        prompt = (
+            f"Home Assistant에서 {target}의 최근 7일을 분석하세요. "
+            "통합 설정에서 제어 대상과 실내·외 센서, 환기 입력을 확인하세요. "
+            "목표·실내·외기 온도, PID 출력, 실제 가동, 환기·보호 상태와 "
+            "현재 PID 및 SIMC 성향을 조회하세요. 비슷한 외기·목표 온도 구간에서 "
+            "목표 미달 시간, 최대 초과 온도, 가동 횟수와 총 가동 시간을 집계하세요. "
+            "환기, 수동 조작, 결측 및 최소 가동·휴지 시간의 영향을 구분하세요. "
+            "관측 기간, 표본 수, 근거와 특이사항을 한국어로 보고하세요. "
+            "근거가 충분하면 PID 또는 SIMC 성향 중 하나만 제안하세요. "
+            "PID는 현재값 ±10%, 최초 수동값 ±50% 안에서 제안하고 두 기준 중 "
+            "하나라도 0이면 해당 계수를 유지하세요. Ke는 제외하세요. "
+            "근거가 부족하거나 평가 중이면 변경 없음으로 보고하세요. "
+            "추천이나 보고서를 작성하되 HA 설정과 기기 상태는 변경하지 마세요."
+        )
+        return self.async_show_form(
+            step_id="ai_prompt",
+            data_schema=vol.Schema({
+                vol.Optional("prompt", default=prompt): TextSelector(
+                    TextSelectorConfig(multiline=True)
+                )
+            }),
         )

@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .config_utils import SmartPIDRuntimeEntityMixin
-from .const import is_heating_type, is_humidity_type
+from .const import CONF_AI_SUPPORT, is_heating_type, is_humidity_type
 from .runtime import SmartPIDRuntime
 
 
@@ -28,6 +28,7 @@ async def async_setup_entry(
         entities.append(SmartPIDVentRecoverySwitch(entry, runtime))
     if not is_humidity_type(runtime.thermostat_type):
         entities.append(SmartPIDPredictiveOnSwitch(entry, runtime))
+    if not runtime.is_humidity and entry.options.get(CONF_AI_SUPPORT, False):
         entities.extend([
             SmartPIDAISwitch(entry, runtime, "ai_recommendations_enabled"),
             SmartPIDAISwitch(entry, runtime, "ai_pid_enabled"),

@@ -19,6 +19,7 @@ import homeassistant.util.dt as dt_util
 
 from .config_utils import get_entry_setting
 from .const import (
+    CONF_AI_SUPPORT,
     CONF_CONTROL_MODE,
     CONF_KI,
     CONF_SAMPLE_PERIOD,
@@ -465,9 +466,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await runtime.async_setup()
         entry.runtime_data = runtime
         hass.data[DOMAIN][entry.entry_id] = runtime
+        registry = er.async_get(hass)
+        ai_enabled = entry.options.get(CONF_AI_SUPPORT, False) and not runtime.is_humidity
+        for domain, key in (
+            ("switch", "ai_recommendations_enabled"),
+            ("switch", "ai_pid_enabled"),
+            ("sensor", "daily_analysis_report"),
+        ):
+            entity_id = registry.async_get_entity_id(domain, DOMAIN, f"{entry.entry_id}_{key}")
+            if entity_id is None:
+                continue
+            registered = registry.async_get(entity_id)
+            if registered is None:
+                continue
+            if not ai_enabled and registered.disabled_by is None:
+                registry.async_update_entity(
+                    entity_id, disabled_by=er.RegistryEntryDisabler.INTEGRATION
+                )
+            elif ai_enabled and registered.disabled_by == er.RegistryEntryDisabler.INTEGRATION:
+                registry.async_update_entity(entity_id, disabled_by=None)
         platforms_forwarded = True
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-        registry = er.async_get(hass)
         for suffix in ("sunrise_saving_start", "sunrise_saving_end"):
             old_id = registry.async_get_entity_id("time", DOMAIN, f"{entry.entry_id}_{suffix}")
             if old_id is not None:
