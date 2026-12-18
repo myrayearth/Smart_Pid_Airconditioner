@@ -1037,6 +1037,16 @@
       "daily_analysis_report": {
         "name": "Daily analysis report"
       },
+      "ai_analysis_summary": {
+        "name": "AI pre-analysis summary",
+        "state": {
+          "idle": "Idle",
+          "ready": "Ready",
+          "insufficient_data": "Insufficient data",
+          "evaluation_in_progress": "Evaluation in progress",
+          "recorder_unavailable": "Recorder unavailable"
+        }
+      },
       "learning_confidence": {
         "name": "Base Model Learning Confidence",
         "state_attributes": {
@@ -1275,6 +1285,20 @@
     "submit_ai_recommendation": {
       "name": "Submit AI recommendation",
       "description": "Validate and optionally apply one external tuning recommendation."
+    },
+    "get_ai_analysis": {
+      "name": "Get AI Analysis Summary",
+      "description": "Compute deterministic 7-day weighted metrics, disturbance exclusions, outdoor/target buckets, and allowed PID bounds for an AI-enabled Smart PID controller.",
+      "fields": {
+        "entity_id": {
+          "name": "Target Controller Entity",
+          "description": "Smart PID climate entity to analyze."
+        },
+        "days": {
+          "name": "Analysis Window Days",
+          "description": "Rolling number of days to inspect from Home Assistant Recorder history (1 to 14 days)."
+        }
+      }
     },
     "reset_learning": {
       "name": "Reset Learning Data",

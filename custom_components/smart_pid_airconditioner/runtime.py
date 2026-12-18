@@ -269,6 +269,7 @@ class SmartPIDRuntime:
         self.fallback_reason: str | None = None
         self._applied_auto_params: TuningParameters | None = None
         self._pending_command: bool = False
+        self.last_ai_analysis: dict[str, Any] | None = None
 
     @property
     def can_reset_learning(self) -> bool:
@@ -884,6 +885,11 @@ class SmartPIDRuntime:
             and "pid" in record
         )
 
+    def set_ai_analysis(self, payload: dict[str, Any] | None) -> None:
+        """Store latest deterministic AI pre-analysis summary and notify subscribers."""
+        self.last_ai_analysis = payload
+        self._notify_subscribers()
+
     async def async_set_ai_option(self, key: str, enabled: bool) -> None:
         async with self._snapshot_lock:
             self.hass.config_entries.async_update_entry(
@@ -972,6 +978,7 @@ class SmartPIDRuntime:
         options = {**self.entry.options, "last_ai_recommendation": record}
         if status == "applied":
             options["last_ai_applied"] = record
+            options["last_tuning_change_at"] = now.isoformat()
         self.hass.config_entries.async_update_entry(self.entry, options=options)
         return {"status": status, "reason": reason}
 
@@ -1307,6 +1314,7 @@ class SmartPIDRuntime:
         self.recommended = self._recompute_recommended()
         new_options = dict(self.entry.options)
         new_options[CONF_PREDICTION_MODE] = mode
+        new_options["last_tuning_change_at"] = dt_util.utcnow().isoformat()
         al_sec = new_options.get("adaptive_learning")
         if isinstance(al_sec, Mapping):
             new_options["adaptive_learning"] = {**al_sec, CONF_PREDICTION_MODE: mode}
@@ -1319,7 +1327,7 @@ class SmartPIDRuntime:
         tau_em, coast_win, peak_delta = self._resolve_coasting_settings()
         outdoor_corr, outdoor_status = self.get_outdoor_coast_status()
         coasting = self.snapshot.coasting
-        return {
+        diag: dict[str, Any] = {
             "ai_recommendation": self.last_ai_recommendation,
             "ai_applied_recommendation": self.entry.options.get("last_ai_applied"),
             "entry": {
@@ -1389,6 +1397,9 @@ class SmartPIDRuntime:
             },
             "snapshot": self.snapshot.to_dict(),
         }
+        if bool(self.entry.options.get(CONF_AI_SUPPORT, False)):
+            diag["ai_analysis"] = self.last_ai_analysis
+        return diag
 
     async def async_reset_learning(self) -> None:
         """Reset all learned models, coasting history, and safety snapshots."""

@@ -7,6 +7,12 @@
 
 ---
 
+## [0.7.6]
+
+- AI 분석 전용 모듈(`ai_analysis.py`)을 분리해 HA Recorder 7일 이력의 결정론적 집계(최근성 가중치 재정규화, 지연반응/일사/환기/비난방 급상승/결측/보호/수동조작/PWM 제약 분리, 외기×목표 버킷 비교, D-1 단발성 판별, 설정 변경 경계 분리, 허용 PID 경계 및 적용 게이트 산출)를 파이썬으로 처리하도록 구현했습니다.
+- `ai_support_enabled`가 활성화된 비습도 컨트롤러에서만 동작·노출되는 `smart_pid_airconditioner.get_ai_analysis` 액션, `ai_analysis_summary` 진단 센서 및 진단 데이터(`ai_analysis`)를 추가했습니다.
+- `OptionsFlow` AI 프롬프트, `docs/t3-ai-tuning-prompt.md` 및 T3 일일 분석 스케줄 프롬프트를 `get_ai_analysis` 1회 조회 후 정성 판단·추천 중심으로 경량화했습니다.
+
 ## [0.7.5]
 
 - 외부 AI의 SIMC 성향 또는 P·I·D 추천을 제출하는 HA 액션과 적용 스위치 두 개를 추가했습니다.

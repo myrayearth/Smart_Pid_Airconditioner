@@ -18,6 +18,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.util.dt import parse_datetime
 
+from .ai_analysis import (
+    AI_ANALYSIS_STATUS_OPTIONS,
+    build_runtime_baseline,
+    compact_sensor_attributes,
+)
 from .config_utils import SmartPIDRuntimeEntityMixin, build_device_info
 from .const import (
     CONF_AI_SUPPORT,
@@ -49,6 +54,8 @@ async def async_setup_entry(
             SmartPIDVentilationEpisodesSensor(entry, runtime),
             SmartPIDVentilationConfidenceSensor(entry, runtime),
         ))
+    if not runtime.is_humidity and entry.options.get(CONF_AI_SUPPORT, False):
+        sensors.append(SmartPIDAIAnalysisSensor(entry, runtime))
     if (
         entry.options.get(CONF_AI_SUPPORT, False)
         and entry.options.get(CONF_TARGET_DEVICE, entry.data.get(CONF_TARGET_DEVICE))
@@ -111,6 +118,32 @@ class _BaseSmartPIDDiagnosticSensor(SmartPIDRuntimeEntityMixin, SensorEntity):
 
     def __init__(self, entry: ConfigEntry, runtime: SmartPIDRuntime, key: str) -> None:
         self._init_runtime_entity(entry, runtime, key)
+
+
+class SmartPIDAIAnalysisSensor(_BaseSmartPIDDiagnosticSensor):
+    """Expose deterministic AI pre-analysis status and bounded metrics."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = list(AI_ANALYSIS_STATUS_OPTIONS)
+
+    def __init__(self, entry: ConfigEntry, runtime: SmartPIDRuntime) -> None:
+        super().__init__(entry, runtime, "ai_analysis_summary")
+
+    @property
+    def native_value(self) -> str:
+        payload = self._runtime.last_ai_analysis
+        if isinstance(payload, dict):
+            status = str(payload.get("pre_status") or "idle")
+            if status in AI_ANALYSIS_STATUS_OPTIONS:
+                return status
+        return "idle"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        payload = self._runtime.last_ai_analysis
+        if isinstance(payload, dict):
+            return compact_sensor_attributes(payload)
+        return compact_sensor_attributes(None, baseline=build_runtime_baseline(self._runtime))
 
 
 class SmartPIDConfidenceSensor(_BaseSmartPIDDiagnosticSensor):

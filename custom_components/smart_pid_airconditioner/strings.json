@@ -1037,6 +1037,16 @@
       "daily_analysis_report": {
         "name": "Daily analysis report"
       },
+      "ai_analysis_summary": {
+        "name": "AI 사전 분석 요약",
+        "state": {
+          "idle": "대기",
+          "ready": "분석 준비 완료",
+          "insufficient_data": "자료 부족",
+          "evaluation_in_progress": "성능 평가 중",
+          "recorder_unavailable": "이력 조회 불가"
+        }
+      },
       "learning_confidence": {
         "name": "기본 모델 학습 신뢰도",
         "state_attributes": {
@@ -1275,6 +1285,20 @@
     "submit_ai_recommendation": {
       "name": "AI 추천 제출",
       "description": "외부 제어 추천 한 건을 검증하고 설정에 따라 적용합니다."
+    },
+    "get_ai_analysis": {
+      "name": "AI 사전 분석 조회",
+      "description": "AI 지원이 활성화된 제어기의 최근 N일 가중 지표, 외란 분리, 외기·목표 버킷 및 허용 PID 범위를 파이썬으로 산출해 반환합니다.",
+      "fields": {
+        "entity_id": {
+          "name": "대상 제어기 엔티티",
+          "description": "사전 분석을 실행할 Smart PID climate 엔티티입니다."
+        },
+        "days": {
+          "name": "분석 기간 (일)",
+          "description": "Home Assistant Recorder에서 조회할 최근 일수입니다 (1~14일, 기본 7일)."
+        }
+      }
     },
     "reset_learning": {
       "name": "자가학습 데이터 초기화",

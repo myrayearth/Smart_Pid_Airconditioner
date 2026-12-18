@@ -443,18 +443,17 @@ class SmartPIDThermostatOptionsFlow(config_entries.OptionsFlowWithReload):
         )
         target = entity_id or "climate.<Smart PID entity ID>"
         prompt = (
-            f"Home Assistant에서 {target}의 최근 7일을 분석하세요. "
-            "통합 설정에서 제어 대상과 실내·외 센서, 환기 입력을 확인하세요. "
-            "목표·실내·외기 온도, PID 출력, 실제 가동, 환기·보호 상태와 "
-            "현재 PID 및 SIMC 성향을 조회하세요. 비슷한 외기·목표 온도 구간에서 "
-            "목표 미달 시간, 최대 초과 온도, 가동 횟수와 총 가동 시간을 집계하세요. "
-            "환기, 수동 조작, 결측 및 최소 가동·휴지 시간의 영향을 구분하세요. "
+            f"Home Assistant에서 smart_pid_airconditioner.get_ai_analysis 액션"
+            f"(entity_id: {target}, days: 7)을 먼저 호출해 최근 7일 가중 지표, "
+            "외란 분리(일사·환기·비난방 급상승·결측·수동조작·PWM 보호), 유사 외기·목표 버킷, "
+            "D-1 단발성 판별, 허용 PID 범위와 적용 게이트를 조회하세요. "
+            "원본 7일 이력을 직접 전수 조회하지 마세요. "
+            "산출된 근거로 유지 양호·난방 부족·난방 과다·자료 부족·평가 중을 판정하고 "
             "관측 기간, 표본 수, 근거와 특이사항을 한국어로 보고하세요. "
-            "근거가 충분하면 PID 또는 SIMC 성향 중 하나만 제안하세요. "
-            "PID는 현재값 ±10%, 최초 수동값 ±50% 안에서 제안하고 두 기준 중 "
-            "하나라도 0이면 해당 계수를 유지하세요. Ke는 제외하세요. "
-            "근거가 부족하거나 평가 중이면 변경 없음으로 보고하세요. "
-            "추천이나 보고서를 작성하되 HA 설정과 기기 상태는 변경하지 마세요."
+            "근거가 충분하고 D-1 단발성이 아니며 평가 중이 아니면 "
+            "허용 범위 내 PID(현재값 ±10%, 최초 수동값 ±50%, 0 계수 유지, Ke 제외) "
+            "또는 SIMC 성향(eco/balanced/comfort) 중 하나만 제안하세요. "
+            "추천 제출 외의 HA 설정과 기기 상태는 변경하지 마세요."
         )
         return self.async_show_form(
             step_id="ai_prompt",

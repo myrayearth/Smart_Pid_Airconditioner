@@ -17,6 +17,12 @@ from homeassistant.exceptions import ConfigEntryError, HomeAssistantError, Servi
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 import homeassistant.util.dt as dt_util
 
+from .ai_analysis import (
+    DEFAULT_ANALYSIS_DAYS,
+    MAX_ANALYSIS_DAYS,
+    MIN_ANALYSIS_DAYS,
+    async_run_ai_analysis,
+)
 from .config_utils import get_entry_setting
 from .const import (
     CONF_AI_SUPPORT,
@@ -299,6 +305,14 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 raise ServiceValidationError("Only HA administrators can submit AI recommendations.")
         return await runtime.async_submit_ai_recommendation(dict(call.data))
 
+    async def _async_get_ai_analysis(call: ServiceCall) -> dict[str, Any]:
+        entity_id = call.data["entity_id"]
+        runtime = _resolve_runtime_for_entity(hass, entity_id)
+        if not entity_id.startswith("climate.") or runtime is None:
+            raise ServiceValidationError("Select an active Smart PID climate entity.")
+        days = int(call.data.get("days", DEFAULT_ANALYSIS_DAYS))
+        return await async_run_ai_analysis(hass, runtime, entity_id=entity_id, days=days)
+
     if not hass.services.has_service(DOMAIN, "submit_ai_recommendation"):
         pid_schema = {vol.Required(key): vol.Coerce(float) for key in ("kp", "ki", "kd")}
         hass.services.async_register(
@@ -315,6 +329,23 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 vol.Optional("prediction_mode"): vol.In(("eco", "balanced", "comfort")),
                 vol.Optional("pid"): pid_schema,
             }),
+            supports_response=SupportsResponse.OPTIONAL,
+        )
+
+    if not hass.services.has_service(DOMAIN, "get_ai_analysis"):
+        hass.services.async_register(
+            DOMAIN,
+            "get_ai_analysis",
+            _async_get_ai_analysis,
+            schema=vol.Schema(
+                {
+                    vol.Required("entity_id"): cv.entity_id,
+                    vol.Optional("days", default=DEFAULT_ANALYSIS_DAYS): vol.All(
+                        vol.Coerce(int),
+                        vol.Range(min=MIN_ANALYSIS_DAYS, max=MAX_ANALYSIS_DAYS),
+                    ),
+                }
+            ),
             supports_response=SupportsResponse.OPTIONAL,
         )
 
@@ -472,6 +503,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             ("switch", "ai_recommendations_enabled"),
             ("switch", "ai_pid_enabled"),
             ("sensor", "daily_analysis_report"),
+            ("sensor", "ai_analysis_summary"),
         ):
             entity_id = registry.async_get_entity_id(domain, DOMAIN, f"{entry.entry_id}_{key}")
             if entity_id is None:

@@ -280,3 +280,29 @@ submit_ai_recommendation:
     pid:
       selector:
         object:
+
+get_ai_analysis:
+  name: Get AI Analysis Summary
+  description: Compute deterministic 7-day weighted metrics, disturbance exclusions, outdoor/target buckets, and allowed PID bounds for an AI-enabled Smart PID controller.
+  fields:
+    entity_id:
+      name: Target Controller Entity
+      description: Smart PID climate entity to analyze.
+      required: true
+      selector:
+        entity:
+          filter:
+            - domain: climate
+              integration: smart_pid_airconditioner
+    days:
+      name: Analysis Window Days
+      description: Rolling number of days to inspect from Home Assistant Recorder history (1 to 14 days).
+      required: false
+      default: 7
+      selector:
+        number:
+          min: 1
+          max: 14
+          step: 1
+          unit_of_measurement: days
+          mode: box

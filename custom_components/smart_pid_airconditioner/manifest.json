@@ -9,5 +9,5 @@
   "integration_type": "device",
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/myrayearth/Smart_Pid_Airconditioner/issues",
-  "version": "0.7.5"
+  "version": "0.7.6"
 }

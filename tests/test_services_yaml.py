@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import yaml
 
 
-SERVICES_YAML_PATH = (
+COMPONENT_DIR = (
     Path(__file__).resolve().parent.parent
     / "custom_components"
     / "smart_pid_airconditioner"
-    / "services.yaml"
 )
+SERVICES_YAML_PATH = COMPONENT_DIR / "services.yaml"
 
 
 def test_services_yaml_valid_and_has_required_fields() -> None:
@@ -80,3 +81,40 @@ def test_services_yaml_valid_and_has_required_fields() -> None:
         assert isinstance(field_cfg.get("selector"), dict) and field_cfg["selector"]
 
     assert boot_fields["entity_id"].get("required") is True
+
+    # 3. submit_ai_recommendation & get_ai_analysis fields
+    assert "submit_ai_recommendation" in data
+    assert "get_ai_analysis" in data
+    ai_svc = data["get_ai_analysis"]
+    assert isinstance(ai_svc.get("name"), str) and ai_svc["name"]
+    assert isinstance(ai_svc.get("description"), str) and ai_svc["description"]
+    ai_fields = ai_svc.get("fields")
+    assert isinstance(ai_fields, dict)
+    for key in ("entity_id", "days"):
+        assert key in ai_fields, f"Missing get_ai_analysis field: {key}"
+        assert isinstance(ai_fields[key].get("name"), str) and ai_fields[key]["name"]
+        assert isinstance(ai_fields[key].get("description"), str) and ai_fields[key]["description"]
+        assert isinstance(ai_fields[key].get("selector"), dict) and ai_fields[key]["selector"]
+    assert ai_fields["entity_id"].get("required") is True
+
+
+def test_translations_and_strings_for_ai_analysis() -> None:
+    """strings.json and translations must parse cleanly without raw placeholder braces."""
+    for rel in ("strings.json", "translations/ko.json", "translations/en.json"):
+        doc = json.loads((COMPONENT_DIR / rel).read_text(encoding="utf-8"))
+        sensor_cfg = doc["entity"]["sensor"]["ai_analysis_summary"]
+        assert sensor_cfg["name"]
+        assert set(sensor_cfg["state"].keys()) == {
+            "idle",
+            "ready",
+            "insufficient_data",
+            "evaluation_in_progress",
+            "recorder_unavailable",
+        }
+        svc_cfg = doc["services"]["get_ai_analysis"]
+        assert svc_cfg["name"]
+        assert svc_cfg["description"]
+        assert "{" not in svc_cfg["description"] and "}" not in svc_cfg["description"]
+        for key in ("entity_id", "days"):
+            desc = svc_cfg["fields"][key]["description"]
+            assert desc and "{" not in desc and "}" not in desc
