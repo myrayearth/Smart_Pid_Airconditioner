@@ -806,13 +806,23 @@ async def test_s08_service_timeout_and_parallel_shutdown(hass, monkeypatch) -> N
     assert ok is False
     assert elapsed < 0.6
 
-    # Parallel shutdown check on dual switches sleeping 0.08s each -> finishes together < 0.15s
-    async def _slow_off(call) -> None:
-        await asyncio.sleep(0.08)
-        hass.states.async_set(call.data["entity_id"], STATE_OFF)
+    # Record overlap directly. Elapsed time also includes unrelated scheduler delays.
+    active: set[str] = set()
+    overlapping: set[str] = set()
 
-    hass.services.async_register("switch", "turn_off", _slow_off)
-    hass.services.async_register("homeassistant", "turn_off", _slow_off)
+    async def _record_off(call) -> None:
+        device = call.data["entity_id"]
+        active.add(device)
+        try:
+            if len(active) > 1:
+                overlapping.update(active)
+            await asyncio.sleep(0)
+            hass.states.async_set(device, STATE_OFF)
+        finally:
+            active.discard(device)
+
+    hass.services.async_register("switch", "turn_off", _record_off)
+    hass.services.async_register("homeassistant", "turn_off", _record_off)
     hass.states.async_set("switch.s8_cool", STATE_ON)
     hass.states.async_set("switch.s8_heat", STATE_ON)
     hass.states.async_set("sensor.s8_temp", "25.0")
@@ -834,10 +844,8 @@ async def test_s08_service_timeout_and_parallel_shutdown(hass, monkeypatch) -> N
     ent._switch_guard = SwitchCommandGuard(
         hass, confirm_timeout=0.2, off_retry_delays=(0.01,), service_timeout=0.2
     )
-    t_par = time.monotonic()
     await ent.async_will_remove_from_hass()
-    par_elapsed = time.monotonic() - t_par
-    assert par_elapsed < 0.25
+    assert overlapping == {"switch.s8_cool", "switch.s8_heat"}
     assert hass.states.get("switch.s8_cool").state == STATE_OFF
     assert hass.states.get("switch.s8_heat").state == STATE_OFF
 
@@ -862,9 +870,9 @@ async def test_s08_service_timeout_and_parallel_shutdown(hass, monkeypatch) -> N
     h_ent._switch_guard = SwitchCommandGuard(
         hass, confirm_timeout=0.2, off_retry_delays=(0.01,), service_timeout=0.2
     )
-    t_hpar = time.monotonic()
+    overlapping.clear()
     await h_ent._async_turn_off_all_devices(force=True)
-    assert (time.monotonic() - t_hpar) < 0.25
+    assert overlapping == {"switch.s8_hum", "switch.s8_dehum"}
     assert hass.states.get("switch.s8_hum").state == STATE_OFF
     assert hass.states.get("switch.s8_dehum").state == STATE_OFF
     await h_ent.async_will_remove_from_hass()
@@ -1501,3 +1509,11 @@ async def test_c04_bootstrap_service_strict_bool_and_single_entity(hass) -> None
     finally:
         await rt.async_unload()
         await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("options, expected", [
+    ({CONF_TARGET_DEVICE: None}, "switch.old"),
+    ({"section_1": {CONF_TARGET_DEVICE: "switch.new"}}, "switch.new"),
+])
+def test_device_ownership_matches_entity_setting(options, expected):
+    assert extract_target_devices({CONF_TARGET_DEVICE: "switch.old"}, options) == {expected}

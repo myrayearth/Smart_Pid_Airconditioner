@@ -61,13 +61,26 @@ def get_entry_setting(
     sections: tuple[str, ...] = DEFAULT_SETTING_SECTIONS,
 ) -> Any:
     """Resolve a setting from entry.options first, then entry.data, checking nested sections."""
+    return resolve_setting(
+        getattr(entry, "data", None), getattr(entry, "options", None), key, default, sections
+    )
+
+
+def resolve_setting(
+    data: Mapping[str, Any] | None,
+    options: Mapping[str, Any] | None,
+    key: str,
+    default: Any = None,
+    sections: tuple[str, ...] = DEFAULT_SETTING_SECTIONS,
+) -> Any:
+    """Use the same precedence for device reservations and entity configuration."""
     target_sec: str | None = None
     for i in range(0, 5):
         if key.startswith(f"sec{i}_"):
             target_sec = f"section_{i}"
             break
 
-    for source in (getattr(entry, "options", None), getattr(entry, "data", None)):
+    for source in (options, data):
         if not isinstance(source, Mapping):
             continue
         if target_sec and target_sec in source:
@@ -229,6 +242,17 @@ def _parse_temp_string(raw: str) -> tuple[float | None, str | None]:
     return num, inline_unit
 
 
+def bounded_value(value: Any, low: float, high: float) -> float | None:
+    """Reject invalid control inputs before applying limits."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return max(low, min(high, number)) if math.isfinite(number) else None
+
+
 def parse_temperature_state(state_obj: Any, *, default_unit: Any = None) -> float | None:
     """Extract a finite Celsius float temperature from a Home Assistant State object."""
     if state_obj is None:
@@ -244,6 +268,8 @@ def parse_temperature_state(state_obj: Any, *, default_unit: Any = None) -> floa
     state_unit = attrs.get("unit_of_measurement") or attrs.get("temperature_unit") or default_unit
 
     state_val = getattr(state_obj, "state", None)
+    if isinstance(state_val, str) and state_val.strip().lower() in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return None
     if isinstance(state_val, (int, float, bool)):
         if _is_finite_number(state_val):
             c_val = convert_temperature_to_celsius(float(state_val), state_unit)
@@ -290,6 +316,8 @@ def parse_humidity_state(state_obj: Any) -> float | None:
         return float(state_obj) if _is_finite_number(state_obj) else None
 
     state_val = getattr(state_obj, "state", None)
+    if isinstance(state_val, str) and state_val.strip().lower() in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+        return None
     if isinstance(state_val, (int, float, bool)):
         if _is_finite_number(state_val):
             return float(state_val)

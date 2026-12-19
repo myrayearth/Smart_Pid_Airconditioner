@@ -220,6 +220,7 @@ from .const import (
 )
 from .actuator import SwitchCommandGuard
 from .config_utils import (
+    bounded_value,
     SmartPIDExtraStoredData,
     async_subscribe_state_reported,
     build_device_info,
@@ -420,11 +421,17 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
             CONF_AVAILABLE_FAN_MODES, DEFAULT_AVAILABLE_FAN_MODES
         )
 
-        self._initial_target_temp: float = float(
-            self._get_setting(CONF_INITIAL_TARGET_TEMP, DEFAULT_INITIAL_TARGET_HUMIDITY)
-        )
         self._min_humidity: float = float(self._get_setting(CONF_MIN_TEMP, DEFAULT_MIN_HUMIDITY))
         self._max_humidity: float = float(self._get_setting(CONF_MAX_TEMP, DEFAULT_MAX_HUMIDITY))
+        initial = bounded_value(
+            self._get_setting(CONF_INITIAL_TARGET_TEMP, DEFAULT_INITIAL_TARGET_HUMIDITY),
+            self._min_humidity,
+            self._max_humidity,
+        )
+        self._initial_target_temp = (
+            initial if initial is not None
+            else max(self._min_humidity, min(self._max_humidity, DEFAULT_INITIAL_TARGET_HUMIDITY))
+        )
         self._temp_step: float = float(self._get_setting(CONF_TEMP_STEP, DEFAULT_HUMIDITY_STEP))
 
         self._off_temp_action: str = self._get_setting(
@@ -752,21 +759,16 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
         if last_state is not None:
             self._is_on = (last_state.state == STATE_ON)
             hum = last_state.attributes.get("humidity") or last_state.attributes.get("target_humidity")
-            if hum is not None:
-                try:
-                    self._target_humidity = float(hum)
-                except (ValueError, TypeError):
-                    pass
+            restored = bounded_value(hum, self._min_humidity, self._max_humidity)
+            if restored is not None:
+                self._target_humidity = restored
             m = last_state.attributes.get("mode")
             if m:
                 self._current_mode = str(m)
 
             old_i = last_state.attributes.get("pid_i")
             if old_i is not None:
-                try:
-                    self._integral = max(-max_i_lim, min(max_i_lim, float(old_i)))
-                except (ValueError, TypeError):
-                    pass
+                self._integral = bounded_value(old_i, -max_i_lim, max_i_lim) or 0.0
 
         raw_extra = await self.async_get_last_extra_data()
         extra_data: SmartPIDExtraStoredData | None = None
@@ -1287,9 +1289,9 @@ class SmartPIDHumidifierEntity(HumidifierEntity, RestoreEntity):
 
     async def async_set_humidity(self, humidity: int) -> None:
         """Set new target humidity."""
-        if humidity is None:
+        target = bounded_value(humidity, self._min_humidity, self._max_humidity)
+        if target is None:
             return
-        target = max(self._min_humidity, min(self._max_humidity, float(humidity)))
         self._target_humidity = target
         self._update_sensor_values()
 

@@ -207,3 +207,10 @@ def test_removed_convert_temperature_alias() -> None:
     assert parse_temperature_state(_DummyState("68.0", {"unit_of_measurement": "°F"})) == pytest.approx(20.0)
     assert parse_temperature_state(_DummyState("293.15 K")) == pytest.approx(20.0)
     assert parse_temperature_state(21.5) == pytest.approx(21.5)
+
+
+@pytest.mark.parametrize("state", ["unknown", "unavailable"])
+def test_invalid_state_does_not_use_cached_attributes(state):
+    stale = _DummyState(state, {"temperature": 25, "humidity": 60})
+    assert parse_temperature_state(stale) is None
+    assert parse_humidity_state(stale) is None

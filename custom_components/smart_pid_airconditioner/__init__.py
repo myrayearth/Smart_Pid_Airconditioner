@@ -23,7 +23,7 @@ from .ai_analysis import (
     MIN_ANALYSIS_DAYS,
     async_run_ai_analysis,
 )
-from .config_utils import get_entry_setting
+from .config_utils import get_entry_setting, resolve_setting
 from .const import (
     CONF_AI_SUPPORT,
     CONF_CONTROL_MODE,
@@ -72,9 +72,8 @@ def extract_target_devices(
 ) -> set[str]:
     """Return set of all configured target device entity IDs from options/data."""
     devices: set[str] = set()
-    opts = options or {}
     for key in _TARGET_DEVICE_KEYS:
-        val = opts[key] if key in opts else data.get(key)
+        val = resolve_setting(data, options, key)
         if isinstance(val, str) and val.strip():
             devices.add(val.strip())
     return devices

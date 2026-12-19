@@ -490,3 +490,92 @@ async def test_climate_and_humidifier_setup_entry_device_linkage_and_options_pri
     assert h_ent.device_info is not None
     assert (DOMAIN, opt_hum_entry.entry_id) in h_ent.device_info.identifiers
 
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+async def test_nonfinite_setpoints_are_ignored(hass, value):
+    climate = SmartPIDThermostatEntity(hass, _make_climate_entry(control_mode=CONTROL_MODE_SWITCH_PWM))
+    humidity = SmartPIDHumidifierEntity(hass, _make_climate_entry(
+        control_mode=CONTROL_MODE_SWITCH_PWM,
+        thermostat_type=THERMOSTAT_TYPE_DEHUMIDIFIER,
+        extra_data={CONF_INITIAL_TARGET_TEMP: 50.0},
+    ))
+    before = climate._target_temp, humidity._target_humidity
+    await climate.async_set_temperature(temperature=value)
+    await humidity.async_set_humidity(value)
+    assert (climate._target_temp, humidity._target_humidity) == before
+
+
+async def test_restore_rejects_invalid_humidity_and_bounds_temperature(hass):
+    from homeassistant.core import State
+
+    climate = SmartPIDThermostatEntity(hass, _make_climate_entry())
+    climate.hass = hass
+    climate._mock_last_state = State("climate.test", "off", {"temperature": 999})
+    await climate.async_added_to_hass()
+    assert climate._target_temp == climate._max_temp
+
+    humidity = SmartPIDHumidifierEntity(hass, _make_climate_entry(
+        thermostat_type=THERMOSTAT_TYPE_DEHUMIDIFIER,
+        extra_data={CONF_INITIAL_TARGET_TEMP: 50.0},
+    ))
+    humidity.hass = hass
+    humidity._mock_last_state = State("humidifier.test", "off", {"humidity": "nan"})
+    await humidity.async_added_to_hass()
+    assert humidity.target_humidity == 50
+
+
+@pytest.mark.parametrize("initial", [35, float("nan")])
+def test_initial_setpoints_respect_configured_limits(hass, initial):
+    from custom_components.smart_pid_airconditioner.const import CONF_MIN_TEMP, CONF_MAX_TEMP
+
+    climate = SmartPIDThermostatEntity(hass, _make_climate_entry(extra_data={
+        CONF_INITIAL_TARGET_TEMP: initial, CONF_MIN_TEMP: 18, CONF_MAX_TEMP: 27,
+    }))
+    humidity = SmartPIDHumidifierEntity(hass, _make_climate_entry(
+        thermostat_type=THERMOSTAT_TYPE_DEHUMIDIFIER,
+        extra_data={CONF_INITIAL_TARGET_TEMP: initial, CONF_MIN_TEMP: 45, CONF_MAX_TEMP: 65},
+    ))
+    assert 18 <= climate._target_temp <= 27
+    assert 45 <= humidity._target_humidity <= 65
+    if initial == 35:
+        assert (climate._target_temp, humidity._target_humidity) == (27, 45)
+
+
+@pytest.mark.parametrize("manual", [True, False])
+async def test_sensor_fault_never_starts_idle_climate(hass, manual):
+    hass.states.async_set("sensor.room_temp", "unavailable")
+    hass.states.async_set("climate.ac_slave", "off", {"hvac_modes": ["off", "cool"]})
+    calls = []
+
+    async def record(call):
+        calls.append(call.data)
+
+    for service in ("set_hvac_mode", "set_temperature", "turn_on", "set_fan_mode"):
+        hass.services.async_register("climate", service, record)
+    entity = SmartPIDThermostatEntity(hass, _make_climate_entry(
+        extra_data={CONF_TARGET_DEVICE: "climate.ac_slave"},
+    ))
+    entity.hass = hass
+    if manual:
+        await entity.async_set_hvac_mode(HVACMode.COOL)
+    else:
+        entity._attr_hvac_mode = HVACMode.COOL
+        await entity._async_calculate_and_control(force=True)
+    assert entity._fail_safe_active
+    assert calls == []
+
+    hass.states.async_set("sensor.room_temp", "30")
+    await entity._async_calculate_and_control(force=True)
+    assert entity._fail_safe_active
+    assert calls == []
+
+    dt_util.set_utcnow(dt_util.utcnow() + timedelta(seconds=31))
+    hass.states.async_set("sensor.room_temp", "30")
+    await entity._async_calculate_and_control(force=True)
+    assert not entity._fail_safe_active
+    assert entity._active_section == 0  # Respect the minimum standby interval.
+    dt_util.set_utcnow(dt_util.utcnow() + timedelta(minutes=5))
+    hass.states.async_set("sensor.room_temp", "30")
+    await entity._async_calculate_and_control(force=True)
+    assert any(call.get("hvac_mode") == "cool" for call in calls)

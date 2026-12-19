@@ -1,6 +1,7 @@
 """Constants for the Smart PID Thermostat integration."""
 
 from collections.abc import Mapping
+import math
 from typing import Any
 
 from homeassistant.components.climate import HVACMode
@@ -453,27 +454,27 @@ def is_dual_controller(controller_type: str | None) -> bool:
 
 
 def duration_to_seconds(value: Any, default: int = 0) -> int:
-    """Convert DurationSelector output (mapping, timedelta, or int/float) to integer seconds."""
-    if value is None:
+    """Round durations up so whole seconds never shorten a protection interval."""
+    if value is None or isinstance(value, bool):
         return default
-    if isinstance(value, Mapping):
-        days = int(value.get("days", 0) or 0)
-        hours = int(value.get("hours", 0) or 0)
-        minutes = int(value.get("minutes", 0) or 0)
-        seconds = int(value.get("seconds", 0) or 0)
-        milliseconds = int(value.get("milliseconds", 0) or 0)
-        return (
-            days * 86400
-            + hours * 3600
-            + minutes * 60
-            + seconds
-            + (1 if milliseconds >= 500 else 0)
-        )
-    if hasattr(value, "total_seconds"):
-        return int(value.total_seconds())
     try:
-        return int(float(value))
-    except (ValueError, TypeError):
+        if isinstance(value, Mapping):
+            total = 0.0
+            for key, scale in (
+                ("days", 86400), ("hours", 3600), ("minutes", 60),
+                ("seconds", 1), ("milliseconds", 0.001),
+            ):
+                raw = value.get(key, 0)
+                if isinstance(raw, bool):
+                    return default
+                part = float(raw or 0)
+                if part < 0:
+                    return default
+                total += part * scale
+        else:
+            total = float(value.total_seconds() if hasattr(value, "total_seconds") else value)
+        return math.ceil(total) if total >= 0 else default
+    except (ValueError, TypeError, OverflowError):
         return default
 
 

@@ -414,3 +414,40 @@ async def test_atomic_save_failure_preserves_runtime_snapshot_and_state(
         ) == before_gens
     finally:
         await async_unload_entry(hass, entry)
+
+
+@pytest.mark.parametrize("unit", ["c", "ah", "missing_aux", "reverse"])
+async def test_recorder_uses_runtime_units_and_order(hass, monkeypatch, unit):
+    from homeassistant.core import State
+    from custom_components.smart_pid_airconditioner.psychrometrics import rh_to_ah
+
+    t = dt_util.utcnow() - timedelta(hours=1)
+    hum = unit in ("ah", "missing_aux")
+    data = {
+        CONF_INDOOR_SENSOR: "sensor.room",
+        CONF_THERMOSTAT_TYPE: THERMOSTAT_TYPE_DEHUMIDIFIER if hum else THERMOSTAT_TYPE_COOLER,
+    }
+    if hum:
+        data[CONF_AUX_TEMP_SENSOR] = "sensor.aux"
+    rt = SmartPIDRuntime(hass, ConfigEntry(entry_id="rec_units", data=data))
+    attrs = {} if hum else {"unit_of_measurement": "°F"}
+    history = {"sensor.room": [
+        State("sensor.room", "50" if hum else "68", attrs, last_changed=t),
+        State("sensor.room", "50.5" if hum else ("68.1" if unit == "reverse" else "68.9"), attrs,
+              last_changed=t + timedelta(minutes=5 if unit != "reverse" else -5)),
+    ]}
+    if unit == "ah":
+        history["sensor.aux"] = [State("sensor.aux", "20", last_changed=t)]
+
+    def read_history(hass, start, end, ids):
+        return {key: history.get(key, []) for key in ids}
+
+    monkeypatch.setattr("homeassistant.components.recorder.history.get_significant_states", read_history)
+    samples = []
+    monkeypatch.setattr(type(rt._active_rls()), "update", lambda self, x, y: samples.append(y))
+    await rt._async_recorder_bootstrap()
+    if unit in ("missing_aux", "reverse"):
+        assert samples == []
+    else:
+        expected = (rh_to_ah(20, 50.5) - rh_to_ah(20, 50)) / 5 if hum else 0.1
+        assert samples == pytest.approx([expected])

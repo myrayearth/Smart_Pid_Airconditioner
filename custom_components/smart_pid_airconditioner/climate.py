@@ -229,6 +229,7 @@ from .const import (
 )
 from .actuator import SwitchCommandGuard
 from .config_utils import (
+    bounded_value,
     SmartPIDExtraStoredData,
     _normalize_temp_unit,
     async_subscribe_state_reported,
@@ -459,14 +460,20 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         def_temp_step = DEFAULT_HUMIDITY_STEP if is_hum else DEFAULT_TEMP_STEP
         def_modes = DEFAULT_AVAILABLE_HUMIDITY_MODES if is_hum else DEFAULT_AVAILABLE_HVAC_MODES
 
-        self._initial_target_temp: float = float(
-            self._get_setting(CONF_INITIAL_TARGET_TEMP, def_initial_target)
-        )
         self._min_temp: float = float(
             self._get_setting(CONF_MIN_TEMP, def_min_temp)
         )
         self._max_temp: float = float(
             self._get_setting(CONF_MAX_TEMP, def_max_temp)
+        )
+        initial = bounded_value(
+            self._get_setting(CONF_INITIAL_TARGET_TEMP, def_initial_target),
+            self._min_temp,
+            self._max_temp,
+        )
+        self._initial_target_temp = (
+            initial if initial is not None
+            else max(self._min_temp, min(self._max_temp, def_initial_target))
         )
         self._temp_step: float = float(
             self._get_setting(CONF_TEMP_STEP, def_temp_step)
@@ -1063,24 +1070,16 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                         or old_state.attributes.get("unit_of_measurement")
                         or self._get_hass_temp_unit()
                     )
-                    norm_target = normalize_temperature_value(old_target, old_unit)
-                    self._target_temp = (
-                        norm_target if norm_target is not None else self._initial_target_temp
-                    )
-                else:
-                    try:
-                        self._target_temp = float(old_target)
-                    except (ValueError, TypeError):
-                        self._target_temp = self._initial_target_temp
+                    old_target = normalize_temperature_value(old_target, old_unit)
+                restored = bounded_value(old_target, self._min_temp, self._max_temp)
+                if restored is not None:
+                    self._target_temp = restored
             old_fan = old_state.attributes.get(ATTR_FAN_MODE)
             if old_fan is not None:
                 self._dispatched_fan_mode = str(old_fan)
             old_i = old_state.attributes.get("pid_i")
             if old_i is not None and self._is_active_hvac_mode:
-                try:
-                    self._integral = float(old_i)
-                except (ValueError, TypeError):
-                    self._integral = 0.0
+                self._integral = bounded_value(old_i, -self._max_i, self._max_i) or 0.0
             if old_state.attributes.get("overheat_latched"):
                 restored_latch = True
 
@@ -1110,7 +1109,7 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
             if extra_data.active_section in (0, 1, 2, 3, 4):
                 self._active_section = extra_data.active_section
             if self._is_active_hvac_mode:
-                self._integral = float(extra_data.integral)
+                self._integral = bounded_value(extra_data.integral, -self._max_i, self._max_i) or 0.0
             self._last_run_duration_sec = max(0.0, float(extra_data.last_run_duration_sec))
             if extra_data.last_run_durations:
                 self._last_run_durations.update(extra_data.last_run_durations)
@@ -1850,6 +1849,10 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         """Turn the entity off and immediately power off the physical device."""
         await self.async_set_hvac_mode(HVACMode.OFF)
 
+    def _slave_is_off_or_unavailable(self) -> bool:
+        state = self.hass.states.get(self._target_climate_id)
+        return state is None or state.state in (STATE_OFF, STATE_UNKNOWN, STATE_UNAVAILABLE)
+
     async def async_set_hvac_mode(self, hvac_mode: HVACMode | str) -> None:
         """Set new HVAC mode."""
         str_mode = (
@@ -1899,6 +1902,13 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
             await self._async_calculate_and_control(force=True)
             self.async_write_ha_state()
             return
+
+        if self._is_active_hvac_mode and self._slave_is_off_or_unavailable():
+            self._update_sensor_values()
+            if self._sensor_fault_active:
+                await self._async_calculate_and_control(force=True)
+                self.async_write_ha_state()
+                return
 
         # Air conditioner / humidifier / dehumidity control mode
         target_domain = (
@@ -2039,7 +2049,9 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
         if temp is None:
             return
 
-        temp = max(self._min_temp, min(self._max_temp, float(temp)))
+        temp = bounded_value(temp, self._min_temp, self._max_temp)
+        if temp is None:
+            return
         self._target_temp = temp
         self._update_sensor_values()
 
@@ -2650,6 +2662,16 @@ class SmartPIDThermostatEntity(ClimateEntity, RestoreEntity):
                     else:
                         await self._async_stop_pwm()
                     _report_obs(self._pwm_state, 1.0 if self._pwm_state else 0.0)
+                    self.async_write_ha_state()
+                    return
+
+                # A fallback output may sustain an active slave, never start an idle one.
+                if self._fail_safe_active and self._slave_is_off_or_unavailable():
+                    if self._active_section != 0 or self._section_entered_at is None:
+                        self._section_entered_at = now
+                    self._active_section = 0
+                    self._last_dispatched_section = None
+                    _report_obs(False, 0.0)
                     self.async_write_ha_state()
                     return
 

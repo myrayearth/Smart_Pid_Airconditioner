@@ -125,6 +125,7 @@ from .learner import (
 from .config_utils import (
     get_entry_setting,
     parse_sensor_stale_timeout_min,
+    parse_humidity_state,
     parse_temperature_state,
 )
 from .psychrometrics import ah_to_rh, rh_to_ah
@@ -1569,6 +1570,9 @@ class SmartPIDRuntime:
         start_reset_gen = self._reset_generation
         end_time = dt_util.utcnow()
         start_time = end_time - timedelta(days=3)
+        ids = [indoor_id]
+        if self.learning_unit == "ah" and self.aux_temp_sensor:
+            ids.append(self.aux_temp_sensor)
         try:
             rec = get_instance(self.hass)
             history = await rec.async_add_executor_job(
@@ -1576,7 +1580,7 @@ class SmartPIDRuntime:
                 self.hass,
                 start_time,
                 end_time,
-                [indoor_id],
+                ids,
             )
         except Exception as err:
             _LOGGER.debug("Recorder bootstrap skipped safely: %s", err)
@@ -1594,24 +1598,47 @@ class SmartPIDRuntime:
             return
 
         rls = self._active_rls()
+        default_unit = getattr(getattr(self.hass.config, "units", None), "temperature_unit", None)
+        aux = history.get(self.aux_temp_sensor, []) if self.learning_unit == "ah" else []
+        aux_index = 0
+        temp_c = None
+        previous = None
         updated_rls = False
-        for prev_st, curr_st in zip(states, states[1:]):
-            try:
-                v0 = float(prev_st.state)
-                v1 = float(curr_st.state)
-                if not (math.isfinite(v0) and math.isfinite(v1)):
+        for state in states:
+            timestamp = getattr(state, "last_changed", None)
+            if not isinstance(timestamp, datetime):
+                previous = None
+                continue
+            if self.is_humidity:
+                value = parse_humidity_state(state)
+                if self.learning_unit == "ah":
+                    # Recorder returns chronological states. Never use a future temperature.
+                    while aux_index < len(aux) and aux[aux_index].last_changed <= timestamp:
+                        temp_c = parse_temperature_state(aux[aux_index], default_unit=default_unit)
+                        aux_index += 1
+                    if temp_c is None or value is None:
+                        previous = None
+                        continue
+                    value = rh_to_ah(temp_c, value)
+            else:
+                value = parse_temperature_state(state, default_unit=default_unit)
+            if value is None:
+                previous = None
+                continue
+            if previous is not None:
+                dt_min = (timestamp - previous[0]).total_seconds() / 60.0
+                if dt_min <= 0:
                     continue
-                dt_min = max(1.0, (curr_st.last_changed - prev_st.last_changed).total_seconds() / 60.0)
                 if dt_min <= 15.0:
-                    dy = (v1 - v0) / dt_min
+                    dy = (value - previous[1]) / max(1.0, dt_min)
                     if abs(dy) <= 0.2:
                         rls.update([0.5, 0.0] if self.is_humidity else [0.5, 0.0, 0.0], dy)
                         updated_rls = True
-            except (ValueError, TypeError, AttributeError):
-                continue
+            previous = (timestamp, value)
 
-        if updated_rls:
-            self._snapshot_generation += 1
+        if not updated_rls:
+            return
+        self._snapshot_generation += 1
         self.recommended = self._recompute_recommended(rls)
         self._dirty = True
         self._notify_subscribers()

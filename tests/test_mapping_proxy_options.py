@@ -268,3 +268,13 @@ async def test_options_flow_populates_defaults_and_omits_empty_optional_entities
     assert _marker_default(_find_marker(s2_clim.schema["section_0"], CONF_SEC0_ACTION)) == SEC0_ACTION_OFF
     assert _marker_default(_find_marker(s2_clim.schema["section_1"], CONF_SEC1_MAX)) == 28.0
     assert _marker_default(_find_marker(s2_clim.schema["section_1"], CONF_SEC1_DELTA)) == 1.5
+
+
+@pytest.mark.parametrize("value", [-1, float("inf"), {"minutes": "bad"}, {"seconds": -1}, True])
+def test_invalid_duration_uses_configured_default(value):
+    assert duration_to_seconds(value, 180) == 180
+
+
+@pytest.mark.parametrize("value", [180.1, {"seconds": 180, "milliseconds": 100}])
+def test_duration_does_not_shorten_protection(value):
+    assert duration_to_seconds(value, 180) == 181
